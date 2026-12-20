@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const validator = require('validator');
 
 const userSchema = new mongoose.Schema(
@@ -43,6 +44,8 @@ const userSchema = new mongoose.Schema(
       },
     },
     changedPasswordAt: Date,
+    passwordResetToken: String,
+    passwordResetExpiry: Date,
     role: {
       type: String,
       enum: ['user', 'moderator', 'admin'],
@@ -76,16 +79,37 @@ userSchema.methods.correctPassword = async function (
 };
 
 userSchema.methods.changedPasswordAfter = function (JWTTimeStamp) {
-  //we need here to compare the jwt time stamp along with the changed password at if the jwttimestamp is less the changed password at the time stamp the user shouldn't be granted access
+  // Compare the JWT issue time with the last password change time.
+  // If the token was issued before the password changed, access is denied.
   if (this.changedPasswordAt) {
     const changedPasswordTimeStamp = parseInt(
       this.changedPasswordAt.getTime() / 1000,
       10,
     );
-    console.log(JWTTimeStamp, changedPasswordTimeStamp);
-    return JWTTimeStamp < changedPasswordTimeStamp; // if true user changed his password
+    return JWTTimeStamp < changedPasswordTimeStamp;
   }
   return false;
+};
+
+userSchema.methods.createPasswordResetToken = function () {
+  // Generate a random, URL-safe token to send to the user's email
+  const resetToken = crypto.randomBytes(32).toString('hex');
+
+  // Store only the SHA-256 hash of the token in the database
+  this.passwordResetToken = crypto
+    .createHash('sha256')
+    .update(resetToken)
+    .digest('hex');
+
+  // Token expires after 10 minutes (Date.now() is in milliseconds)
+  this.passwordResetExpiry = Date.now() + 10 * 60 * 1000;
+
+  if (process.env.NODE_ENV !== 'production') {
+    console.log('Raw reset token:', resetToken);
+    console.log('Hashed reset token in DB:', this.passwordResetToken);
+  }
+
+  return resetToken;
 };
 const User = mongoose.model('User', userSchema);
 

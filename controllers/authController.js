@@ -95,3 +95,26 @@ exports.restrictTo = (...roles) => {
     next();
   };
 };
+
+exports.forgotPassword = catchAsync(async (req, res, next) => {
+  //check if userEmail exists
+  const user = await User.findOne({ email: req.body.email });
+  if (!user) {
+    return next(new AppError('User is not found', 404));
+  }
+
+  // Generate the reset token; the model hashes it and logs it in development.
+  // Later this raw token will be emailed to the user instead of logged.
+  user.createPasswordResetToken();
+  await user.save({ validateBeforeSave: false });
+
+  if (process.env.NODE_ENV !== 'production') {
+    console.log('Password reset requested for:', user.email);
+  }
+
+  // In production this token must be emailed to the user, never returned
+  res.status(200).json({
+    status: 'success',
+    message: 'Reset token generated',
+  });
+});
