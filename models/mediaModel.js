@@ -119,7 +119,7 @@ mediaSchema.virtual('releaseYear').get(function () {
 
 // --- DOCUMENT MIDDLEWARE ---
 // Document middleware: Generate URL-safe slug from title before saving
-mediaSchema.pre('save', function () {
+mediaSchema.pre('save', function (next) {
   if (!this.isModified('title')) return next();
 
   this.slug = slugify(this.title, { lower: true, strict: true });
