@@ -1,24 +1,57 @@
+const cors = require('cors');
 const express = require('express');
+const helmet = require('helmet');
+const hpp = require('hpp');
 const morgan = require('morgan');
+const cookieParser = require('cookie-parser');
 const AppError = require('./utils/appError');
 const errorController = require('./controllers/errorController');
+const { apiLimiter } = require('./middlewares/rateLimits');
+const sanitizeRequest = require('./middlewares/sanitize');
 const mediaRouter = require('./routes/mediaRoutes');
 const userRouter = require('./routes/userRoutes');
 
 const app = express();
-app.set('query parser', 'extended');
-app.use(express.json());
 
+// Trust the first reverse proxy so express-rate-limit sees the real client IP.
+app.set('trust proxy', 1);
+app.set('query parser', 'extended');
+
+const allowedOrigins = (
+  process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173'
+)
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new AppError('Origin not allowed by CORS', 403));
+    },
+    credentials: true,
+  }),
+);
+
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(express.json({ limit: '100kb' }));
+app.use(cookieParser());
 if (process.env.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
-app.use(express.static(`${__dirname}/public`));
-//middlewares
 
-//use headers
+// NoSQL injection and HTTP parameter pollution guards.
+app.use(sanitizeRequest);
+app.use(hpp());
+app.use('/api/v1', apiLimiter);
+
+app.use(express.static(`${__dirname}/public`));
+
 app.use((req, res, next) => {
   req.requestTime = new Date().toISOString();
-  console.log(req.headers);
   next();
 });
 
@@ -29,13 +62,12 @@ app.use('/api/v1/movies', mediaRouter);
 // User router
 app.use('/api/v1/users', userRouter);
 
-//handling unhandled routes (middleware)
+// handling unhandled routes (middleware)
 app.use((req, res, next) => {
   next(new AppError(`Can't find ${req.originalUrl} on this server!`, 404));
 });
 
-//global error handler middleware
-
+// global error handler middleware
 app.use(errorController);
 
 module.exports = app;

@@ -1,9 +1,13 @@
 const express = require('express');
+const authController = require('../controllers/authController');
 const mediaController = require('../controllers/mediaController');
 
 const router = express.Router();
+const writeGuard = [
+  authController.protect,
+  authController.restrictTo('admin', 'moderator'),
+];
 
-/* router.param('id', mediaController.checkId); */
 router.route('/top-5-media').get(mediaController.getTopFive);
 
 router.route('/media-stats').get(mediaController.getMediaStats);
@@ -11,12 +15,12 @@ router.route('/media-by/:year').get(mediaController.getMediaCountByReleaseDate);
 router
   .route('/')
   .get(mediaController.getAllMedia)
-  .post(mediaController.createMedia);
+  .post(...writeGuard, mediaController.createMedia);
 
 router
   .route('/:id')
   .get(mediaController.getMedia)
-  .delete(mediaController.deleteMedia)
-  .patch(mediaController.updateMedia);
+  .patch(...writeGuard, mediaController.updateMedia)
+  .delete(...writeGuard, mediaController.deleteMedia);
 
 module.exports = router;

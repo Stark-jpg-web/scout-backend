@@ -3,8 +3,22 @@ const APIfeatures = require('../utils/apiFeatures');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 
+const ALLOWED_UPDATE_FIELDS = ['name', 'email'];
+
+// Extract only explicitly allowed fields from req.body.
+// This prevents mass assignment of password, role, _id, etc.
+const pickAllowedFields = (body, allowedFields) => {
+  const updates = {};
+  allowedFields.forEach((field) => {
+    if (body[field] !== undefined) updates[field] = body[field];
+  });
+  return updates;
+};
+
 exports.getAllUsers = catchAsync(async (req, res) => {
-  const features = new APIfeatures(User.find(), req.query)
+  const features = new APIfeatures(User.find(), req.query, {
+    defaultSort: '_id',
+  })
     .filter()
     .limitFields()
     .sort()
@@ -17,47 +31,99 @@ exports.getAllUsers = catchAsync(async (req, res) => {
     data: { users },
   });
 });
+
 exports.getUser = catchAsync(async (req, res, next) => {
-  const features = new APIfeatures(User.findById(req.params.id), req.query)
-    .filter()
-    .limitFields()
-    .sort()
-    .paginate();
+  // Do not call filter()/sort()/paginate() here: they switch the query to `find`,
+  // which would return an array instead of a single user document.
+  const features = new APIfeatures(User.findById(req.params.id), req.query, {
+    defaultSort: '_id',
+  }).limitFields();
   const user = await features.query.lean();
 
   if (!user) {
     return next(new AppError('No user found with that ID', 404));
   }
 
-  res.status(200).json({
+  return res.status(200).json({
     status: 'success',
     data: { user },
   });
 });
 
-exports.updateUser = catchAsync(async (req, res) => {
-  const features = new APIfeatures(
-    User.findByIdAndUpdate(req.params.id),
-    req.query,
-  );
-  const updatedUser = await features.query;
-  res.status(200).json({
-    status: 'success',
-    message: 'user has been updated',
-    data: updatedUser,
+// Self-service profile update: identity comes from the verified JWT, never from params.
+exports.updateMe = catchAsync(async (req, res, next) => {
+  const updates = pickAllowedFields(req.body, ALLOWED_UPDATE_FIELDS);
+
+  if (Object.keys(updates).length === 0) {
+    return next(new AppError('No allowed fields provided for update', 400));
+  }
+
+  const user = await User.findByIdAndUpdate(req.user.id, updates, {
+    new: true,
+    runValidators: true,
+    context: 'query',
   });
-});
-exports.deleteUser = catchAsync(async (req, res, next) => {
-  const user = await User.findByIdAndDelete(req.params.id);
 
   if (!user) {
     return next(new AppError('No user found with that ID', 404));
   }
 
-  res.status(204).json({
+  return res.status(200).json({
     status: 'success',
-    data: null,
+    data: { user },
   });
 });
 
+// Owner-or-admin update by :id (guarded by restrictToOwnerOrAdmin in userRoutes).
+exports.updateUser = catchAsync(async (req, res, next) => {
+  const updates = pickAllowedFields(req.body, ALLOWED_UPDATE_FIELDS);
 
+  // Role escalation is strictly an admin operation.
+  if (req.user.role === 'admin' && req.body.role !== undefined) {
+    updates.role = req.body.role;
+  }
+
+  if (Object.keys(updates).length === 0) {
+    return next(new AppError('No allowed fields provided for update', 400));
+  }
+
+  const user = await User.findByIdAndUpdate(req.params.id, updates, {
+    new: true,
+    runValidators: true,
+    context: 'query',
+  });
+
+  if (!user) {
+    return next(new AppError('No user found with that ID', 404));
+  }
+
+  return res.status(200).json({
+    status: 'success',
+    data: { user },
+  });
+});
+
+// Soft-delete the authenticated user's own account.
+exports.deleteMe = catchAsync(async (req, res) => {
+  await User.findByIdAndUpdate(req.user.id, { active: false });
+  res.status(204).send();
+});
+
+// Owner-or-admin soft delete by :id (guarded by restrictToOwnerOrAdmin).
+exports.deleteUser = catchAsync(async (req, res, next) => {
+  const user = await User.findByIdAndUpdate(req.params.id, { active: false });
+
+  if (!user) {
+    return next(new AppError('No user found with that ID', 404));
+  }
+
+  res.status(204).send();
+});
+
+// req.user was already loaded by authController.protect — no extra DB round-trip.
+exports.getMe = (req, res) => {
+  res.status(200).json({
+    status: 'success',
+    data: { user: req.user },
+  });
+};

@@ -11,6 +11,14 @@ exports.aliasTopMedia = (req, res, next) => {
   next();
 };
 
+const getPaginationInfo = (query) => {
+  const { limit, skip } = query.getOptions();
+  return {
+    page: Math.floor(skip / limit) + 1,
+    limit,
+  };
+};
+
 exports.getAllMedia = catchAsync(async (req, res, next) => {
   const features = new APIFeatures(Media.find(), req.query)
     .filter()
@@ -22,10 +30,7 @@ exports.getAllMedia = catchAsync(async (req, res, next) => {
 
   res.status(200).json({
     status: 'success',
-    pagination: {
-      page: Number(req.query.page) || 1,
-      limit: Number(req.query.limit) || 10,
-    },
+    pagination: getPaginationInfo(features.query),
     results: media.length,
     data: {
       media,
@@ -51,10 +56,7 @@ exports.getTopFive = catchAsync(async (req, res, next) => {
 
   res.status(200).json({
     status: 'success',
-    pagination: {
-      page: Number(req.query.page) || 1,
-      limit: Number(fixedQuery.limit),
-    },
+    pagination: getPaginationInfo(features.query),
     results: media.length,
     data: {
       media,
@@ -113,10 +115,7 @@ exports.deleteMedia = catchAsync(async (req, res, next) => {
     return next(new AppError('No media found with that ID', 404));
   }
 
-  res.status(204).json({
-    status: 'success',
-    data: null,
-  });
+  res.status(204).send();
 });
 
 exports.getMediaStats = catchAsync(async (req, res, next) => {
@@ -128,7 +127,7 @@ exports.getMediaStats = catchAsync(async (req, res, next) => {
     },
     {
       $group: {
-        _id: { $toUpper: '$status' },
+        _id: { $toUpper: { $ifNull: ['$status', 'UNKNOWN'] } },
         title: { $push: '$title' },
         count: { $sum: 1 },
         voteAvg: { $avg: '$voteAverage' },
@@ -152,17 +151,17 @@ exports.getMediaStats = catchAsync(async (req, res, next) => {
 exports.getMediaCountByReleaseDate = catchAsync(async (req, res, next) => {
   const year = Number(req.params.year);
 
-  if (Number.isNaN(year)) {
+  if (!Number.isInteger(year) || year < 1900 || year > 2100) {
     return next(new AppError('Please provide a valid year parameter', 400));
   }
 
   const media = await Media.aggregate([
-    // STAGE 1: Match
+    // STAGE 1: Match (exclusive upper bound includes all of Dec 31)
     {
       $match: {
         releaseDate: {
           $gte: new Date(`${year}-01-01`),
-          $lte: new Date(`${year}-12-31`),
+          $lt: new Date(`${year + 1}-01-01`),
         },
       },
     },

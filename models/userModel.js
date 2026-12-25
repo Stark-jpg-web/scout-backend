@@ -44,12 +44,23 @@ const userSchema = new mongoose.Schema(
       },
     },
     changedPasswordAt: Date,
-    passwordResetToken: String,
-    passwordResetExpiry: Date,
+    passwordResetToken: {
+      type: String,
+      select: false,
+    },
+    passwordResetExpiry: {
+      type: Date,
+      select: false,
+    },
     role: {
       type: String,
       enum: ['user', 'moderator', 'admin'],
       default: 'user',
+    },
+    active: {
+      type: Boolean,
+      default: true,
+      select: false,
     },
   },
   {
@@ -66,9 +77,16 @@ userSchema.pre('save', async function () {
   if (!this.isModified('password')) {
     return;
   }
-  if (!this.isNew) this.changedPasswordAt = Date.now() - 1000;
+  if (!this.isNew) this.changedPasswordAt = Date.now();
   this.password = await bcrypt.hash(this.password, 12);
   this.passwordConfirm = undefined;
+});
+
+// Hide soft-deleted accounts from every normal read/update query.
+// $ne: false also matches existing documents created before `active` existed.
+// Mongoose 9 / Kareem removed callback-style `next`: hooks are plain async functions.
+userSchema.pre(/^find/, async function () {
+  this.find({ active: { $ne: false } });
 });
 
 userSchema.methods.correctPassword = async function (
@@ -82,7 +100,7 @@ userSchema.methods.changedPasswordAfter = function (JWTTimeStamp) {
   // Compare the JWT issue time with the last password change time.
   // If the token was issued before the password changed, access is denied.
   if (this.changedPasswordAt) {
-    const changedPasswordTimeStamp = parseInt(
+    const changedPasswordTimeStamp = Math.floor(
       this.changedPasswordAt.getTime() / 1000,
       10,
     );
@@ -102,9 +120,9 @@ userSchema.methods.createPasswordResetToken = function () {
     .digest('hex');
 
   // Token expires after 10 minutes (Date.now() is in milliseconds)
-  this.passwordResetExpiry = Date.now() + 10 * 60 * 1000;
+  this.passwordResetExpiry = new Date(Date.now() + 10 * 60 * 1000);
 
-  if (process.env.NODE_ENV !== 'production') {
+  if (process.env.LOG_RESET_TOKEN === 'true') {
     console.log('Raw reset token:', resetToken);
     console.log('Hashed reset token in DB:', this.passwordResetToken);
   }
