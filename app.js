@@ -10,6 +10,7 @@ const { apiLimiter } = require('./middlewares/rateLimits');
 const sanitizeRequest = require('./middlewares/sanitize');
 const mediaRouter = require('./routes/mediaRoutes');
 const userRouter = require('./routes/userRoutes');
+const { libraryRouter, ratingRouter } = require('./routes/libraryRoutes');
 
 const app = express();
 
@@ -61,6 +62,10 @@ app.use('/api/v1/movies', mediaRouter);
 
 // User router
 app.use('/api/v1/users', userRouter);
+
+// Personal library and ratings routers
+app.use('/api/v1/library', libraryRouter);
+app.use('/api/v1/ratings', ratingRouter);
 
 // handling unhandled routes (middleware)
 app.use((req, res, next) => {

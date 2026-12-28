@@ -44,4 +44,22 @@ const forgotPasswordLimiter = rateLimit({
   },
 });
 
-module.exports = { apiLimiter, authLimiter, forgotPasswordLimiter };
+// Bulk guest-to-cloud sync is expensive: cap per authenticated user.
+const syncLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: (req) => `${req.user?.id || ipKeyGenerator(req.ip)}`,
+  message: {
+    status: 'fail',
+    message: 'Too many library sync requests, please try again later.',
+  },
+});
+
+module.exports = {
+  apiLimiter,
+  authLimiter,
+  forgotPasswordLimiter,
+  syncLimiter,
+};
