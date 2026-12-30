@@ -1,0 +1,281 @@
+const mongoose = require('mongoose');
+const jwt = require('jsonwebtoken');
+const Review = require('../models/reviewModel');
+const Reply = require('../models/replyModel');
+const Library = require('../models/libraryModel');
+const catchAsync = require('../utils/catchAsync');
+const AppError = require('../utils/appError');
+const {
+  parseMediaTarget,
+  parseRating,
+  pickSnapshot,
+} = require('./libraryController');
+
+const kinds = ['like', 'love', 'funny', 'surprised', 'dislike'];
+const authorFields = 'firstName username name avatar.url';
+const validId = (id) => typeof id === 'string' && /^[a-f\d]{24}$/i.test(id);
+const pageNumber = (value) =>
+  Math.max(
+    1,
+    Math.min(10000, Number.isSafeInteger(Number(value)) ? Number(value) : 1),
+  );
+const pageSize = 20;
+
+exports.optionalViewer = (req, res, next) => {
+  try {
+    const token =
+      req.cookies?.jwt || req.headers.authorization?.replace(/^Bearer /, '');
+    const payload = jwt.verify(token, process.env.JWT_SECRET, {
+      algorithms: ['HS256'],
+    });
+    if (payload.purpose === 'session' && validId(payload.id))
+      req.viewerId = payload.id;
+  } catch {
+    /* Public reading also works with an expired session. */
+  }
+  next();
+};
+
+const serialize = (doc, viewerId) => {
+  const source = doc.toObject ? doc.toObject() : doc;
+  const deleted = !!source.deletedAt;
+  const author =
+    source.user && typeof source.user === 'object' ? source.user : null;
+  return {
+    _id: source._id,
+    mediaId: source.mediaId,
+    mediaType: source.mediaType,
+    mediaTitle: source.mediaTitle || '',
+    rating: deleted ? null : source.rating,
+    content: deleted ? '' : source.content,
+    containsSpoilers: deleted ? false : source.containsSpoilers,
+    createdAt: source.createdAt,
+    updatedAt: source.updatedAt,
+    deleted,
+    user:
+      deleted || !author
+        ? null
+        : {
+            _id: author._id,
+            firstName: author.firstName,
+            username: author.username || author.name,
+            avatar: { url: author.avatar?.url },
+          },
+    reactions: Object.fromEntries(
+      kinds.map((kind) => [
+        kind,
+        deleted ? 0 : source.reactions?.[kind]?.length || 0,
+      ]),
+    ),
+    viewerReaction: deleted
+      ? null
+      : kinds.find((kind) =>
+          source.reactions?.[kind]?.some((id) => String(id) === viewerId),
+        ) || null,
+  };
+};
+exports.serialize = serialize;
+
+const contentFields = (body) => {
+  if (
+    !body ||
+    typeof body.content !== 'string' ||
+    !body.content.trim() ||
+    body.content.trim().length > 2000 ||
+    (body.containsSpoilers !== undefined &&
+      typeof body.containsSpoilers !== 'boolean')
+  )
+    throw new AppError('Write a comment between 1 and 2000 characters.', 400);
+  return {
+    content: body.content.trim(),
+    containsSpoilers: body.containsSpoilers === true,
+  };
+};
+const getDocument = async (req) => {
+  if (!validId(req.params.id)) throw new AppError('Comment unavailable', 404);
+  const Model = req.params.kind === 'replies' ? Reply : Review;
+  const doc = await Model.findById(req.params.id);
+  if (!doc) throw new AppError('Comment unavailable', 404);
+  return { Model, doc };
+};
+
+exports.list = catchAsync(async (req, res) => {
+  const target = parseMediaTarget(req);
+  const page = pageNumber(req.query.page);
+  const docs = await Review.find({ ...target, parentCommentId: null })
+    .sort({ createdAt: -1, _id: -1 })
+    .skip((page - 1) * pageSize)
+    .limit(pageSize + 1)
+    .populate('user', authorFields)
+    .lean();
+  const selected = docs.slice(0, pageSize);
+  const replyCounts = await Reply.aggregate([
+    { $match: { review: { $in: selected.map((doc) => doc._id) } } },
+    { $group: { _id: '$review', count: { $sum: 1 } } },
+  ]);
+  const counts = new Map(
+    replyCounts.map((item) => [String(item._id), item.count]),
+  );
+  res.json({
+    status: 'success',
+    data: {
+      comments: selected.map((doc) => ({
+        ...serialize(doc, req.viewerId),
+        replyCount: counts.get(String(doc._id)) || 0,
+      })),
+      hasMore: docs.length > pageSize,
+      page,
+    },
+  });
+});
+exports.mine = catchAsync(async (req, res) => {
+  const target = parseMediaTarget(req);
+  const review = await Review.findOne({
+    ...target,
+    user: req.user.id,
+    parentCommentId: null,
+    deletedAt: { $exists: false },
+  }).populate('user', authorFields);
+  res.json({
+    status: 'success',
+    data: { comment: review ? serialize(review, req.user.id) : null },
+  });
+});
+exports.saveReview = catchAsync(async (req, res) => {
+  const target = parseMediaTarget(req);
+  const fields = contentFields(req.body);
+  const rating = parseRating(req.body);
+  if (rating === null)
+    throw new AppError('Choose a rating from 1 to 10 for your review.', 400);
+  const snapshot = pickSnapshot(req.body);
+  await Library.findOneAndUpdate(
+    { ...target, user: req.user.id },
+    { $set: { ...snapshot, userRating: rating } },
+    { upsert: true, new: true, runValidators: true },
+  );
+  const doc = await Review.findOneAndUpdate(
+    { ...target, user: req.user.id, parentCommentId: null },
+    {
+      $set: { ...fields, rating, mediaTitle: snapshot.title || '' },
+      $unset: { deletedAt: 1 },
+    },
+    { upsert: true, new: true, runValidators: true },
+  ).populate('user', authorFields);
+  res.status(200).json({
+    status: 'success',
+    data: { comment: serialize(doc, req.user.id) },
+  });
+});
+exports.replies = catchAsync(async (req, res) => {
+  if (
+    !validId(req.params.id) ||
+    !(await Review.exists({ _id: req.params.id, parentCommentId: null }))
+  )
+    throw new AppError('Discussion unavailable', 404);
+  const page = pageNumber(req.query.page);
+  const docs = await Reply.find({ review: req.params.id })
+    .sort({ createdAt: 1, _id: 1 })
+    .skip((page - 1) * pageSize)
+    .limit(pageSize + 1)
+    .populate('user', authorFields)
+    .lean();
+  res.json({
+    status: 'success',
+    data: {
+      comments: docs
+        .slice(0, pageSize)
+        .map((doc) => serialize(doc, req.viewerId)),
+      hasMore: docs.length > pageSize,
+      page,
+    },
+  });
+});
+exports.reply = catchAsync(async (req, res) => {
+  const fields = contentFields(req.body);
+  if (
+    !validId(req.params.id) ||
+    !(await Review.exists({
+      _id: req.params.id,
+      parentCommentId: null,
+      deletedAt: { $exists: false },
+    }))
+  )
+    throw new AppError('Discussion unavailable', 404);
+  const doc = await Reply.create({
+    ...fields,
+    review: req.params.id,
+    user: req.user.id,
+  });
+  await doc.populate('user', authorFields);
+  res.status(201).json({
+    status: 'success',
+    data: { comment: serialize(doc, req.user.id) },
+  });
+});
+exports.edit = catchAsync(async (req, res) => {
+  const fields = contentFields(req.body);
+  const { Model, doc } = await getDocument(req);
+  const authorId = String(doc.user?._id || doc.user);
+  if (authorId !== req.user.id)
+    throw new AppError('You can only edit your own comments.', 403);
+  if (doc.deletedAt) throw new AppError('Comment unavailable', 404);
+  const result = await Model.findOneAndUpdate(
+    { _id: doc._id, user: req.user.id, deletedAt: { $exists: false } },
+    { $set: fields },
+    { new: true, runValidators: true },
+  ).populate('user', authorFields);
+  if (!result) throw new AppError('Comment unavailable', 404);
+  res.json({
+    status: 'success',
+    data: { comment: serialize(result, req.user.id) },
+  });
+});
+exports.remove = catchAsync(async (req, res) => {
+  const { Model, doc } = await getDocument(req);
+  if (
+    String(doc.user?._id || doc.user) !== req.user.id &&
+    !['admin', 'moderator'].includes(req.user.role)
+  )
+    throw new AppError('You can only remove your own comments.', 403);
+  await Model.findOneAndUpdate(
+    { _id: doc._id },
+    {
+      $set: { content: '[removed]', deletedAt: new Date() },
+      $unset: { rating: 1, reactions: 1 },
+    },
+    { new: true },
+  );
+  res.status(204).send();
+});
+exports.react = catchAsync(async (req, res) => {
+  const kind = req.body?.reaction;
+  if (!kinds.includes(kind))
+    throw new AppError('Choose a supported reaction.', 400);
+  const { Model, doc } = await getDocument(req);
+  if (doc.deletedAt) throw new AppError('Comment unavailable', 404);
+  const userId = new mongoose.Types.ObjectId(req.user.id);
+  const changes = Object.fromEntries(
+    kinds.map((name) => {
+      const current = { $ifNull: [`$reactions.${name}`, []] };
+      const without = { $setDifference: [current, [userId]] };
+      return [
+        `reactions.${name}`,
+        name === kind
+          ? {
+              $cond: [
+                { $in: [userId, current] },
+                without,
+                { $setUnion: [current, [userId]] },
+              ],
+            }
+          : without,
+      ];
+    }),
+  );
+  await Model.updateOne(
+    { _id: doc._id, deletedAt: { $exists: false } },
+    [{ $set: changes }],
+    { updatePipeline: true, timestamps: false },
+  );
+  res.status(200).json({ status: 'success' });
+});

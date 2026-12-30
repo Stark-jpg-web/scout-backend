@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 
 const reviewSchema = new mongoose.Schema(
   {
+    mediaTitle: { type: String, maxlength: 300, trim: true },
+    deletedAt: Date,
     mediaId: {
       type: Number,
       required: [true, 'Review must belong to a TMDB media item'],
@@ -90,7 +92,7 @@ reviewSchema.virtual('replies', {
 reviewSchema.pre(['find', 'findOne'], function () {
   this.populate({
     path: 'user',
-    select: 'name',
+    select: 'name firstName username avatar.url',
   });
 });
 
@@ -102,6 +104,7 @@ reviewSchema.statics.calcAverageRatings = async function (mediaId, mediaType) {
       $match: {
         mediaId,
         mediaType,
+        deletedAt: { $exists: false },
         parentCommentId: null, // replies don't carry a rating
         rating: { $exists: true, $ne: null },
       },

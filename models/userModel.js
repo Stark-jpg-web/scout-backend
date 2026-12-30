@@ -2,9 +2,73 @@ const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const validator = require('validator');
+const { validBirthDate } = require('../utils/profileValidation');
 
 const userSchema = new mongoose.Schema(
   {
+    firstName: { type: String, trim: true, maxlength: 40 },
+    lastName: { type: String, trim: true, maxlength: 40 },
+    username: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      unique: true,
+      sparse: true,
+      match: /^[a-z0-9_]{3,30}$/,
+    },
+    dateOfBirth: {
+      type: Date,
+      validate: {
+        validator: (v) => !v || validBirthDate(v.toISOString().slice(0, 10)),
+        message: 'Invalid date of birth',
+      },
+    },
+    avatar: { url: String, storageKey: { type: String, select: false } },
+    bio: { type: String, trim: true, maxlength: 160 },
+    status: {
+      emoji: String,
+      text: { type: String, maxlength: 60 },
+      expiresAt: Date,
+      updatedAt: Date,
+      mediaTitle: { type: String, maxlength: 300 },
+      mediaId: Number,
+      mediaType: { type: String, enum: ['movie', 'tv'] },
+    },
+    banner: {
+      mediaId: Number,
+      mediaType: { type: String, enum: ['movie', 'tv'] },
+      backdropPath: String,
+      position: Number,
+    },
+    favoriteMovies: [Number],
+    favoriteShows: [Number],
+    favoriteGenres: [Number],
+    preferences: {
+      theme: { type: String, enum: ['light', 'dark', 'system'] },
+      language: { type: String, enum: ['en', 'ar'] },
+      reducedMotion: Boolean,
+      accentColor: { type: String, enum: ['gold', 'sage', 'rose', 'blue'] },
+      activityPrivacy: {
+        type: String,
+        enum: ['public', 'friends', 'only_me'],
+        default: 'public',
+      },
+    },
+    // Legacy self-reported age retained for compatibility. New accounts use dateOfBirth.
+    // Age is self-reported at registration, not a date of birth or age check.
+    age: {
+      type: Number,
+      min: 1,
+      max: 120,
+      validate: {
+        validator: Number.isInteger,
+        message: 'Age must be a whole number',
+      },
+    },
+    ageRecordedAt: Date,
+    emailVerifiedAt: Date,
+    privacyAcceptedAt: Date,
+    privacyVersion: String,
     name: {
       type: String,
       required: [true, 'Please provide your name'],
@@ -64,9 +128,31 @@ const userSchema = new mongoose.Schema(
     },
   },
   {
+    timestamps: true,
     toJSON: {
       transform(doc, ret) {
         delete ret.password;
+        delete ret.passwordConfirm;
+        delete ret.passwordResetToken;
+        delete ret.passwordResetExpiry;
+        if (ret.avatar) delete ret.avatar.storageKey;
+        if (
+          ret.status?.expiresAt &&
+          new Date(ret.status.expiresAt) <= new Date()
+        )
+          delete ret.status;
+        if (ret.dateOfBirth) {
+          const now = new Date();
+          const dob = new Date(ret.dateOfBirth);
+          ret.age =
+            now.getUTCFullYear() -
+            dob.getUTCFullYear() -
+            (now.getUTCMonth() < dob.getUTCMonth() ||
+            (now.getUTCMonth() === dob.getUTCMonth() &&
+              now.getUTCDate() < dob.getUTCDate())
+              ? 1
+              : 0);
+        }
         return ret;
       },
     },

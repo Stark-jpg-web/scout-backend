@@ -1,3 +1,4 @@
+const Review = require('../models/reviewModel');
 const Library = require('../models/libraryModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
@@ -83,6 +84,7 @@ const parseMediaTarget = (req) => {
     body.media_type ??
     query.mediaType ??
     query.media_type ??
+    req.params?.mediaType ??
     'movie';
 
   if (!VALID_MEDIA_TYPES.includes(mediaType)) {
@@ -202,15 +204,25 @@ const buildSyncOperations = (userId, payload) => {
       const snapshot = pickSnapshot(entry);
       Object.assign(item.snapshot, snapshot);
 
-      if (category === 'favorites') item.set.isFavorite = true;
-      if (category === 'watchlist') item.set.isWatchlisted = true;
-      if (category === 'ratings') item.set.userRating = rating;
-
       const addedAt = parseAddedAt(
         entry.addedAt ?? entry.ratedAt ?? entry.commentedAt,
       );
       if (addedAt && (!item.addedAt || addedAt < item.addedAt)) {
         item.addedAt = addedAt;
+      }
+      const activityAt = addedAt || new Date();
+
+      if (category === 'favorites') {
+        item.set.isFavorite = true;
+        if (!item.set.favoriteAt) item.set.favoriteAt = activityAt;
+      }
+      if (category === 'watchlist') {
+        item.set.isWatchlisted = true;
+        if (!item.set.watchlistAt) item.set.watchlistAt = activityAt;
+      }
+      if (category === 'ratings') {
+        item.set.userRating = rating;
+        if (!item.set.ratedAt) item.set.ratedAt = activityAt;
       }
       counts[category] += 1;
     });
@@ -283,11 +295,22 @@ exports.getLibrary = catchAsync(async (req, res, next) => {
 
 exports.addFavorite = catchAsync(async (req, res) => {
   const { mediaId, mediaType } = parseMediaTarget(req);
+  const existing = await Library.findOne({
+    user: req.user.id,
+    mediaId,
+    mediaType,
+  })
+    .select('isFavorite')
+    .lean();
   const item = await upsertLibraryItem({
     user: req.user.id,
     mediaId,
     mediaType,
-    set: { isFavorite: true, ...pickSnapshot(req.body) },
+    set: {
+      isFavorite: true,
+      ...(!existing?.isFavorite ? { favoriteAt: new Date() } : {}),
+      ...pickSnapshot(req.body),
+    },
   });
   res.status(200).json({ status: 'success', data: { item } });
 });
@@ -296,7 +319,7 @@ exports.removeFavorite = catchAsync(async (req, res) => {
   const { mediaId, mediaType } = parseMediaTarget(req);
   await Library.findOneAndUpdate(
     { user: req.user.id, mediaId, mediaType },
-    { $set: { isFavorite: false } },
+    { $set: { isFavorite: false, favoriteAt: null } },
     { runValidators: true, context: 'query' },
   );
   res.status(204).send();
@@ -304,11 +327,22 @@ exports.removeFavorite = catchAsync(async (req, res) => {
 
 exports.addWatchlist = catchAsync(async (req, res) => {
   const { mediaId, mediaType } = parseMediaTarget(req);
+  const existing = await Library.findOne({
+    user: req.user.id,
+    mediaId,
+    mediaType,
+  })
+    .select('isWatchlisted')
+    .lean();
   const item = await upsertLibraryItem({
     user: req.user.id,
     mediaId,
     mediaType,
-    set: { isWatchlisted: true, ...pickSnapshot(req.body) },
+    set: {
+      isWatchlisted: true,
+      ...(!existing?.isWatchlisted ? { watchlistAt: new Date() } : {}),
+      ...pickSnapshot(req.body),
+    },
   });
   res.status(200).json({ status: 'success', data: { item } });
 });
@@ -317,7 +351,7 @@ exports.removeWatchlist = catchAsync(async (req, res) => {
   const { mediaId, mediaType } = parseMediaTarget(req);
   await Library.findOneAndUpdate(
     { user: req.user.id, mediaId, mediaType },
-    { $set: { isWatchlisted: false } },
+    { $set: { isWatchlisted: false, watchlistAt: null } },
     { runValidators: true, context: 'query' },
   );
   res.status(204).send();
@@ -334,8 +368,19 @@ exports.setRating = catchAsync(async (req, res, next) => {
     user: req.user.id,
     mediaId,
     mediaType,
-    set: { userRating: rating, ...pickSnapshot(req.body) },
+    set: { userRating: rating, ratedAt: new Date(), ...pickSnapshot(req.body) },
   });
+  await Review.findOneAndUpdate(
+    {
+      user: req.user.id,
+      mediaId,
+      mediaType,
+      parentCommentId: null,
+      deletedAt: { $exists: false },
+    },
+    { $set: { rating } },
+    { new: true, timestamps: false },
+  );
   return res.status(200).json({ status: 'success', data: { item } });
 });
 
@@ -343,8 +388,19 @@ exports.removeRating = catchAsync(async (req, res) => {
   const { mediaId, mediaType } = parseMediaTarget(req);
   await Library.findOneAndUpdate(
     { user: req.user.id, mediaId, mediaType },
-    { $set: { userRating: null } },
+    { $set: { userRating: null, ratedAt: null } },
     { runValidators: true, context: 'query' },
+  );
+  await Review.findOneAndUpdate(
+    {
+      user: req.user.id,
+      mediaId,
+      mediaType,
+      parentCommentId: null,
+      deletedAt: { $exists: false },
+    },
+    { $unset: { rating: 1 } },
+    { new: true, timestamps: false },
   );
   res.status(204).send();
 });

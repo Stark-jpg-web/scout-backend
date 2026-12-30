@@ -3,7 +3,8 @@ const APIfeatures = require('../utils/apiFeatures');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
 
-const ALLOWED_UPDATE_FIELDS = ['name', 'email'];
+// Email changes require a separate mailbox-verification flow.
+const ALLOWED_UPDATE_FIELDS = ['firstName', 'lastName'];
 
 // Extract only explicitly allowed fields from req.body.
 // This prevents mass assignment of password, role, _id, etc.

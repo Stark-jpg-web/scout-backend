@@ -63,6 +63,18 @@ const librarySchema = new mongoose.Schema(
       maxlength: [2000, 'Personal notes must not exceed 2000 characters'],
       default: '',
     },
+    favoriteAt: {
+      type: Date,
+      default: null,
+    },
+    watchlistAt: {
+      type: Date,
+      default: null,
+    },
+    ratedAt: {
+      type: Date,
+      default: null,
+    },
     addedAt: {
       type: Date,
       default: Date.now,

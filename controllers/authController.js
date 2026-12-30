@@ -1,13 +1,22 @@
 const crypto = require('crypto');
 const { promisify } = require('util');
 const jwt = require('jsonwebtoken');
+const validator = require('validator');
+const bcrypt = require('bcryptjs');
+const { validBirthDate } = require('../utils/profileValidation');
 const User = require('../models/userModel');
 const AppError = require('../utils/appError');
 const catchAsync = require('../utils/catchAsync');
-const { sendEmail } = require('../utils/email');
+const {
+  sendWelcomeEmail,
+  sendPasswordResetEmail,
+} = require('../utils/authEmails');
+
+// Unknown emails still perform a password comparison to reduce timing differences.
+const dummyPasswordHash = bcrypt.hash('Scout-account-timing-placeholder', 12);
 
 const signToken = (id) =>
-  jwt.sign({ id }, process.env.JWT_SECRET, {
+  jwt.sign({ id, purpose: 'session' }, process.env.JWT_SECRET, {
     expiresIn: process.env.JWT_EXPIRY,
   });
 
@@ -28,26 +37,90 @@ const createJWTToken = (user, statusCode, req, res) => {
   });
 };
 
-exports.signUp = catchAsync(async (req, res) => {
+exports.signUp = catchAsync(async (req, res, next) => {
+  let proof;
+  try {
+    proof = jwt.verify(req.body.signupTicket, process.env.JWT_SECRET, {
+      algorithms: ['HS256'],
+    });
+  } catch (err) {
+    return next(
+      new AppError('Verify your email before creating an account.', 401),
+    );
+  }
+  if (proof.purpose !== 'signup' || typeof proof.email !== 'string') {
+    return next(
+      new AppError('Verify your email before creating an account.', 401),
+    );
+  }
+  const { firstName, lastName = '', username, dateOfBirth } = req.body;
+  if (
+    typeof firstName !== 'string' ||
+    !firstName.trim() ||
+    firstName.trim().length > 40 ||
+    typeof lastName !== 'string' ||
+    lastName.trim().length > 40 ||
+    typeof username !== 'string' ||
+    !/^[a-z0-9_]{3,30}$/.test(username) ||
+    !validBirthDate(dateOfBirth) ||
+    req.body.acceptPrivacy !== true
+  ) {
+    return next(
+      new AppError(
+        'Provide your first name, a valid username, a valid date of birth, and accept the privacy notice.',
+        400,
+      ),
+    );
+  }
+  if (await User.exists({ email: proof.email })) {
+    return next(new AppError('Please sign in to continue.', 409));
+  }
+  if (await User.exists({ $or: [{ username }, { name: username }] })) {
+    return next(new AppError('Please choose another username.', 409));
+  }
   const newUser = await User.create({
-    name: req.body.name,
-    email: req.body.email,
+    // Keep the legacy unique name index compatible without touching existing users.
+    name: username,
+    username,
+    firstName: firstName.trim(),
+    lastName: lastName.trim(),
+    dateOfBirth,
+    emailVerifiedAt: new Date(),
+    privacyAcceptedAt: new Date(),
+    privacyVersion: '2026-12-30',
+    email: proof.email,
     password: req.body.password,
     passwordConfirm: req.body.passwordConfirm,
   });
+  // Account creation succeeds even if the optional welcome email fails.
+  try {
+    await sendWelcomeEmail({
+      email: newUser.email,
+      name: newUser.firstName || newUser.name,
+    });
+  } catch (err) {
+    console.warn('Welcome email delivery failed.');
+  }
   createJWTToken(newUser, 201, req, res);
 });
 
 exports.login = catchAsync(async (req, res, next) => {
   //checking if the email and password are provided
-  const { email, password } = req.body;
-  if (!email || !password || typeof password !== 'string') {
+  const email =
+    typeof req.body.email === 'string'
+      ? req.body.email.trim().toLowerCase()
+      : '';
+  const { password } = req.body;
+  if (!validator.isEmail(email) || !password || typeof password !== 'string') {
     return next(new AppError('Please provide email and password', 400));
   }
   //checking if the user exists in the db and pass is correct
   const user = await User.findOne({ email }).select('+password');
 
-  if (!user || !(await user.correctPassword(password, user.password))) {
+  const passwordMatches = user
+    ? await user.correctPassword(password, user.password)
+    : await bcrypt.compare(password, await dummyPasswordHash);
+  if (!user || !passwordMatches) {
     return next(new AppError('invalid email or password', 401));
   }
   createJWTToken(user, 200, req, res);
@@ -82,7 +155,12 @@ exports.protect = catchAsync(async (req, res, next) => {
     next(new AppError('Please log in to gain access', 401));
     return;
   }
-  const decoded = await promisify(jwt.verify)(token, process.env.JWT_SECRET);
+  const decoded = await promisify(jwt.verify)(token, process.env.JWT_SECRET, {
+    algorithms: ['HS256'],
+  });
+  if (!decoded.id || (decoded.purpose && decoded.purpose !== 'session')) {
+    return next(new AppError('Please log in to gain access', 401));
+  }
 
   //verify if user exists
   const freshUser = await User.findById(decoded.id);
@@ -131,8 +209,14 @@ const GENERIC_RESET_MESSAGE =
   'If an account with that email exists, a password reset link has been sent.';
 
 exports.forgotPassword = catchAsync(async (req, res, next) => {
+  const email =
+    typeof req.body.email === 'string'
+      ? req.body.email.trim().toLowerCase()
+      : '';
+  if (!validator.isEmail(email))
+    return next(new AppError('Please provide a valid email address.', 400));
   // Always respond identically so callers cannot enumerate registered emails.
-  const user = await User.findOne({ email: req.body.email }).select(
+  const user = await User.findOne({ email }).select(
     '+passwordResetToken +passwordResetExpiry',
   );
 
@@ -145,26 +229,35 @@ exports.forgotPassword = catchAsync(async (req, res, next) => {
       process.env.CLIENT_RESET_URL ||
       `${req.protocol}://${req.get('host')}/api/v1/users/resetPassword`;
     const resetURL = `${resetURLBase}/${resetToken}`;
-    const message = `Forgot your password? Open this link to choose a new password (valid for 10 min): ${resetURL}\nIf you didn't request this, please ignore this email.`;
 
     try {
-      await sendEmail({
-        email: user.email,
-        subject: 'Your Scout password reset token (valid for 10 min)',
-        message,
-      });
+      await sendPasswordResetEmail(user, resetURL);
     } catch (err) {
+      // Log delivery diagnostics without credentials, recipient addresses or tokens.
+      const providerResponse = String(err.response || err.message || '');
+      let hint = 'Check the email provider dashboard for the delivery failure.';
+      if (/only send.*(testing|own)|verify a domain/i.test(providerResponse)) {
+        hint =
+          'Resend test sender requires the recipient to be your Resend account email. Other recipients require a verified sender domain.';
+      } else if (err.code === 'EAUTH') {
+        hint = 'Check SMTP_TOKEN and restart the backend after changing it.';
+      } else if (['EDNS', 'ECONNECTION', 'ETIMEDOUT'].includes(err.code)) {
+        hint =
+          'Cannot reach the SMTP server. Check DNS, firewall and network access.';
+      }
+      console.error('Password reset email delivery failed.', {
+        code: err.code,
+        responseCode: err.responseCode,
+        command: err.command,
+        hint,
+      });
       // Never leave a live reset token behind when delivery fails.
       user.passwordResetToken = undefined;
       user.passwordResetExpiry = undefined;
       await user.save({ validateBeforeSave: false });
 
-      return next(
-        new AppError(
-          'Something went wrong sending the reset email. Please try again later.',
-          500,
-        ),
-      );
+      // Keep the public response identical for registered and unknown addresses,
+      // including provider rejection (for example Resend test-sender restrictions).
     }
   }
 

@@ -24,6 +24,7 @@ test('calcAverageRatings aggregates by mediaId + mediaType and updates the match
     assert.deepEqual(pipeline[0].$match, {
       mediaId: 550,
       mediaType: 'movie',
+      deletedAt: { $exists: false },
       parentCommentId: null,
       rating: { $exists: true, $ne: null },
     });

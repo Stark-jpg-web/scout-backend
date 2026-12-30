@@ -9,6 +9,7 @@ const errorController = require('./controllers/errorController');
 const { apiLimiter } = require('./middlewares/rateLimits');
 const sanitizeRequest = require('./middlewares/sanitize');
 const mediaRouter = require('./routes/mediaRoutes');
+const discussionRouter = require('./routes/discussionRoutes');
 const userRouter = require('./routes/userRoutes');
 const { libraryRouter, ratingRouter } = require('./routes/libraryRoutes');
 
@@ -41,7 +42,10 @@ app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
 if (process.env.NODE_ENV === 'development') {
-  app.use(morgan('dev'));
+  morgan.token('scout-url', (req) =>
+    req.originalUrl.replace(/(\/resetPassword\/)[^/?]+/g, '$1[redacted]'),
+  );
+  app.use(morgan(':method :scout-url :status :response-time ms'));
 }
 
 // NoSQL injection and HTTP parameter pollution guards.
@@ -49,6 +53,13 @@ app.use(sanitizeRequest);
 app.use(hpp());
 app.use('/api/v1', apiLimiter);
 
+app.use(
+  '/img/avatars',
+  express.static(`${__dirname}/public/img/avatars`, {
+    maxAge: '1y',
+    immutable: true,
+  }),
+);
 app.use(express.static(`${__dirname}/public`));
 
 app.use((req, res, next) => {
@@ -66,6 +77,7 @@ app.use('/api/v1/users', userRouter);
 // Personal library and ratings routers
 app.use('/api/v1/library', libraryRouter);
 app.use('/api/v1/ratings', ratingRouter);
+app.use('/api/v1/discussions', discussionRouter);
 
 // handling unhandled routes (middleware)
 app.use((req, res, next) => {

@@ -103,7 +103,7 @@ test('buildSyncOperations unwraps Zustand state and merges truthy flags per medi
         },
       },
       watchlist: {
-        550: { id: 550, title: 'Fight Club', media_type: 'movie' },
+        'movie:550': { id: 550, title: 'Fight Club', media_type: 'movie' },
       },
       ratings: {
         550: { id: 550, score: 9, media_type: 'movie' },
@@ -122,13 +122,15 @@ test('buildSyncOperations unwraps Zustand state and merges truthy flags per medi
     mediaId: 550,
     mediaType: 'movie',
   });
-  assert.deepEqual(operations[0].updateOne.update.$set, {
-    title: 'Fight Club',
-    posterPath: '/p.jpg',
-    isFavorite: true,
-    isWatchlisted: true,
-    userRating: 9,
-  });
+  const set = operations[0].updateOne.update.$set;
+  assert.equal(set.title, 'Fight Club');
+  assert.equal(set.posterPath, '/p.jpg');
+  assert.equal(set.isFavorite, true);
+  assert.equal(set.isWatchlisted, true);
+  assert.equal(set.userRating, 9);
+  assert.equal(set.favoriteAt.getTime(), 1700000000000);
+  assert.ok(set.watchlistAt instanceof Date);
+  assert.ok(set.ratedAt instanceof Date);
   assert.deepEqual(operations[0].updateOne.update.$setOnInsert, {
     addedAt: new Date(1700000000000),
   });
@@ -150,7 +152,7 @@ test('buildSyncOperations separates movie and tv IDs and enforces caps', () => {
   const { operations } = buildSyncOperations('64a000000000000000000001', {
     favorites: {
       550: { id: 550, title: 'Fight Club', media_type: 'movie' },
-      '0550': { id: 550, title: 'Other', media_type: 'tv' },
+      'tv:550': { id: 550, title: 'Other', media_type: 'tv' },
     },
   });
   assert.equal(operations.length, 2);

@@ -41,6 +41,11 @@ const translateError = (err) => {
     stack: err.stack,
   };
 
+  if (err.type === 'entity.too.large')
+    error = new AppError(
+      'The uploaded file or request exceeds the size limit.',
+      413,
+    );
   if (err.name === 'CastError') error = handleCastErrorDB(error);
   if (err.name === 'ValidationError') error = handleValidationErrorDB(error);
   if (err.code === 11000) error = handleDuplicateFieldsDB(error);

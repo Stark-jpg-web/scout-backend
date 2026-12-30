@@ -1,0 +1,26 @@
+const mongoose = require('mongoose');
+
+const replySchema = new mongoose.Schema(
+  {
+    review: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Review',
+      required: true,
+      index: true,
+    },
+    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    content: { type: String, required: true, trim: true, maxlength: 2000 },
+    containsSpoilers: { type: Boolean, default: false },
+    deletedAt: Date,
+    reactions: {
+      like: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+      love: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+      funny: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+      surprised: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+      dislike: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+    },
+  },
+  { timestamps: true },
+);
+replySchema.index({ review: 1, createdAt: 1, _id: 1 });
+module.exports = mongoose.model('Reply', replySchema);
