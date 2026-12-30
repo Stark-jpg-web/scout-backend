@@ -1,9 +1,11 @@
+const mongoose = require('mongoose');
 const cors = require('cors');
 const express = require('express');
 const helmet = require('helmet');
 const hpp = require('hpp');
 const morgan = require('morgan');
 const cookieParser = require('cookie-parser');
+const database = require('./utils/database');
 const AppError = require('./utils/appError');
 const errorController = require('./controllers/errorController');
 const { apiLimiter } = require('./middlewares/rateLimits');
@@ -52,6 +54,35 @@ if (process.env.NODE_ENV === 'development') {
 app.use(sanitizeRequest);
 app.use(hpp());
 app.use('/api/v1', apiLimiter);
+app.get('/api/v1/health', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ status: 'ok' });
+});
+app.use('/api/v1', async (req, res, next) => {
+  if (!process.env.VERCEL) return next();
+  if (!process.env.JWT_SECRET)
+    return next(new AppError('Account service is not configured.', 503));
+  try {
+    await database.connect();
+    return next();
+  } catch {
+    return next(
+      new AppError('Database temporarily unavailable. Please try again.', 503),
+    );
+  }
+});
+app.get('/api/v1/ready', async (req, res, next) => {
+  try {
+    await database.connect();
+    await mongoose.connection.db.admin().ping();
+    res.set('Cache-Control', 'no-store');
+    res.json({ status: 'ready' });
+  } catch {
+    next(
+      new AppError('Database temporarily unavailable. Please try again.', 503),
+    );
+  }
+});
 
 app.use(
   '/img/avatars',

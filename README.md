@@ -97,8 +97,12 @@ Run `npm test` for the Node test suite and `npm run lint` for ESLint. The tests 
 - **Author**: [Stark-jpg-web](https://github.com/Stark-jpg-web)
 - **License**: ISC License
 
-Resend email delivery uses SMTP_TOKEN as the API key through Nodemailer. Set EMAIL_FROM to an address on your verified Resend domain. The default onboarding@resend.dev sender only delivers to your Resend account email. When SMTP_TOKEN is empty, the existing Mailtrap settings are used.
+Resend email delivery uses SMTP_TOKEN as the API key over the Resend HTTPS API (port 443), so it works on hosts that block outbound SMTP ports. Set EMAIL_FROM to an address on your verified Resend domain. The default onboarding@resend.dev sender only delivers to your Resend account email. When SMTP_TOKEN is empty, the existing Mailtrap SMTP settings are used.
 
 ## User profiles
 
 The `/profile` page supports editable identity and date of birth, profile pictures, expiring emoji statuses, featured favorites, backdrops, genres and database preferences. See the [profile implementation and testing guide](docs/PROFILE.md). Profile activity reads the database library. Browser collection syncing remains separate.
+
+## Vercel deployment
+
+See the [Vercel deployment guide](docs/VERCEL.md) for MongoDB connection reuse, frontend API routing, Cloudinary Free avatar storage, environment variables, migration and verification.

@@ -1,16 +1,13 @@
 const express = require('express');
 const { rateLimit } = require('express-rate-limit');
 const sharp = require('sharp');
-const crypto = require('crypto');
-const fs = require('fs/promises');
-const path = require('path');
+const avatarStorage = require('../utils/avatarStorage');
 const User = require('../models/userModel');
 const Library = require('../models/libraryModel');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
 const { validateProfile } = require('../utils/profileValidation');
 
-const avatarDirectory = path.join(__dirname, '../public/img/avatars');
 exports.writeLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 60,
@@ -27,7 +24,7 @@ exports.avatarLimiter = rateLimit({
 });
 exports.avatarBody = express.raw({
   type: ['image/jpeg', 'image/png', 'image/webp'],
-  limit: '5mb',
+  limit: '4mb',
 });
 
 async function update(req, res, updates, afterWrite) {
@@ -87,15 +84,13 @@ exports.username = catchAsync(async (req, res) => {
 });
 
 async function removeAvatar(key) {
-  if (typeof key === 'string' && /^[a-f0-9-]+\.webp$/.test(key))
-    await fs.unlink(path.join(avatarDirectory, key)).catch((err) => {
-      if (err.code !== 'ENOENT')
-        console.warn('Could not clean up previous avatar');
-    });
+  await avatarStorage
+    .remove(key)
+    .catch(() => console.warn('Could not clean up previous avatar'));
 }
 exports.uploadAvatar = catchAsync(async (req, res) => {
   if (!Buffer.isBuffer(req.body) || !req.body.length)
-    throw new AppError('Upload a JPEG, PNG or WebP image up to 5 MB', 400);
+    throw new AppError('Upload a JPEG, PNG or WebP image up to 4 MB', 400);
   let output;
   try {
     const image = sharp(req.body, {
@@ -149,20 +144,18 @@ exports.uploadAvatar = catchAsync(async (req, res) => {
   const old = await User.findById(req.user.id).select('+avatar.storageKey');
   if (!old) throw new AppError('Account unavailable', 404);
   const previousKey = old.avatar?.storageKey;
-  const key = `${crypto.randomUUID()}.webp`;
-  await fs.mkdir(avatarDirectory, { recursive: true });
-  await fs.writeFile(path.join(avatarDirectory, key), output, { flag: 'wx' });
+  const avatar = await avatarStorage.upload(output);
   try {
     await update(
       req,
       res,
       {
-        avatar: { url: `/img/avatars/${key}`, storageKey: key },
+        avatar,
       },
       () => removeAvatar(previousKey),
     );
   } catch (err) {
-    await removeAvatar(key);
+    await removeAvatar(avatar.storageKey);
     throw err;
   }
 });
@@ -175,7 +168,7 @@ exports.removeAvatar = catchAsync(async (req, res) => {
 });
 function buildActivity(items, limit = 20) {
   const events = [];
-  for (const item of items) {
+  items.forEach((item) => {
     const base = {
       mediaId: item.mediaId,
       mediaType: item.mediaType,
@@ -205,7 +198,7 @@ function buildActivity(items, limit = 20) {
         at: item.watchlistAt || fallback,
       });
     }
-  }
+  });
   return events
     .filter((event) => event.at)
     .sort((a, b) => new Date(b.at) - new Date(a.at))
@@ -254,15 +247,12 @@ exports.publicProfile = catchAsync(async (req, res) => {
   if (user.status?.expiresAt && new Date(user.status.expiresAt) <= new Date())
     delete user.status;
   const activityPrivacy = user.preferences?.activityPrivacy || 'public';
-  const activity =
-    ['public', 'friends'].includes(activityPrivacy)
-      ? buildActivity(
-          await Library.find({ user: user._id })
-            .sort({ updatedAt: -1 })
-            .lean(),
-          12,
-        )
-      : [];
+  const activity = ['public', 'friends'].includes(activityPrivacy)
+    ? buildActivity(
+        await Library.find({ user: user._id }).sort({ updatedAt: -1 }).lean(),
+        12,
+      )
+    : [];
   res.json({
     status: 'success',
     data: {

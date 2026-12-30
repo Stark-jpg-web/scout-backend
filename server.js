@@ -1,17 +1,7 @@
-const fs = require('fs');
 const mongoose = require('mongoose');
 
-// Load local env file when present; never override real environment variables.
-let envFile = null;
-if (fs.existsSync('./.env')) {
-  envFile = './.env';
-} else if (
-  process.env.NODE_ENV !== 'production' &&
-  fs.existsSync('./.env.local')
-) {
-  envFile = './.env.local';
-}
-if (envFile) process.loadEnvFile(envFile);
+require('./utils/loadEnvironment');
+const database = require('./utils/database');
 
 process.env.NODE_ENV = process.env.NODE_ENV || 'production';
 process.env.JWT_EXPIRY = process.env.JWT_EXPIRY || '7d';
@@ -40,30 +30,24 @@ process.on('uncaughtException', (err) => {
   process.exit(1);
 });
 
-const DB_PATH = process.env.DATABASE.replace(
-  '<DB_PASSWORD>',
-  process.env.DATABASE_PASSWORD || '',
-);
-
-const connectToMongoDB = async () => {
-  try {
-    await mongoose.connect(DB_PATH);
-    console.log('You successfully connected to MongoDB!');
-  } catch (err) {
-    console.error('Could not connect to MongoDB:', err.message);
-    process.exit(1);
-  }
-};
-connectToMongoDB();
-
 const port = process.env.PORT || 8000;
 
-const server = app.listen(port, () => {
-  const mode =
-    process.env.NODE_ENV === 'development'
-      ? 'DEVELOPMENT mode 🛠️'
-      : 'PRODUCTION mode 🚨 (CAREFUL)';
-  console.log(`${mode} on port ${port}`);
+let server;
+const start = async () => {
+  await database.connect();
+  server = app.listen(port, () => {
+    const mode =
+      process.env.NODE_ENV === 'development'
+        ? 'DEVELOPMENT mode 🛠️'
+        : 'PRODUCTION mode 🚨 (CAREFUL)';
+    console.log(`${mode} on port ${port}`);
+  });
+};
+start().catch(() => {
+  console.error(
+    'Could not start Scout. Check database configuration and connectivity.',
+  );
+  process.exit(1);
 });
 
 // Call this only when your application terminates
@@ -84,7 +68,7 @@ const shutdown = (signal) => {
   }, 10000);
   forceExit.unref();
 
-  server.close(async () => {
+  server?.close(async () => {
     try {
       await mongoose.disconnect();
       console.log('You successfully disconnected from MongoDB!');
@@ -107,5 +91,6 @@ process.on('unhandledRejection', (err) => {
   );
   if (isShuttingDown) return;
   isShuttingDown = true;
-  server.close(() => process.exit(1));
+  if (server) server.close(() => process.exit(1));
+  else process.exit(1);
 });

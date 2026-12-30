@@ -26,9 +26,22 @@ exports.requestAccess = catchAsync(async (req, res, next) => {
     await sendAccountAccessEmail(email, token);
   } catch (err) {
     await AccountAccess.deleteOne({ _id: challenge._id });
+    const providerResponse = String(err.response || err.message || '');
+    let hint = 'Check the email provider dashboard for the delivery failure.';
+    if (/only send.*(testing|own)|verify a domain/i.test(providerResponse)) {
+      hint =
+        'Resend test sender requires the recipient to be your Resend account email. Other recipients require a verified sender domain.';
+    } else if (err.responseCode === 401 || err.responseCode === 403) {
+      hint =
+        'Check SMTP_TOKEN and EMAIL_FROM in the production environment variables.';
+    } else if (['EDNS', 'ECONNECTION', 'ETIMEDOUT'].includes(err.code)) {
+      hint =
+        'Cannot reach the email provider. Check network access and outbound HTTPS.';
+    }
     console.error('Account access email delivery failed.', {
       code: err.code,
       responseCode: err.responseCode,
+      hint,
     });
   }
   res.status(202).json({

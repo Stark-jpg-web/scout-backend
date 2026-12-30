@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+tests
+dev-data
+docs
+public/img/users
+public/img/avatars
+node_modules

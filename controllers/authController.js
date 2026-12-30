@@ -17,7 +17,7 @@ const dummyPasswordHash = bcrypt.hash('Scout-account-timing-placeholder', 12);
 
 const signToken = (id) =>
   jwt.sign({ id, purpose: 'session' }, process.env.JWT_SECRET, {
-    expiresIn: process.env.JWT_EXPIRY,
+    expiresIn: process.env.JWT_EXPIRY || '7d',
   });
 
 const createJWTToken = (user, statusCode, req, res) => {
