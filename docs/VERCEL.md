@@ -81,3 +81,13 @@ Run `npm test` and `npm run lint` in both repositories and `npm run build` in th
 The existing rate-limit counters are held per function instance, so they are best-effort across multiple instances. A shared external rate-limit store would be needed for globally consistent counters. Proxy traffic may share upstream IP-based limits. Cloudinary Free has usage quotas that should be monitored in its dashboard. Configure production origins explicitly. Preview environments should point at a separate development database and use matching frontend email-link origins.
 
 References are [Vercel Express](https://vercel.com/docs/frameworks/backend/express), [Vercel function limits](https://vercel.com/docs/functions/limitations), and [Cloudinary upload documentation](https://cloudinary.com/documentation/upload_images).
+
+## Protected backend deployment
+
+If the backend redirects `/api/v1/health` to `vercel.com/sso-api`, its deployment is protected by Vercel Authentication. The proxy can authenticate machine requests while retaining deployment protection. In the backend project's Settings → Deployment Protection → Protection Bypass for Automation, create or select a secret for Scout's frontend. Copy that backend-project secret into the frontend project's server-only `SCOUT_VERCEL_BYPASS_SECRET` environment variable. Never use a `VITE_` prefix or place the secret in a URL. Redeploy the frontend with the updated proxy code. The proxy sends the secret only as the upstream `x-vercel-protection-bypass` header.
+
+Use the backend's stable production domain from Settings → Domains for `SCOUT_BACKEND_URL`. The dashboard URL starting with `vercel.com/<team>/<project>` is not an API URL. An individual deployment URL can work with the matching project's secret but will remain pinned to that deployment.
+
+A frontend API response containing Vercel's plain-text NOT_FOUND means checking the configured upstream deployment and its functions. A public `/health` should return JSON. A signed-out `/users/me` should return an application 401 after the database connects. The signup email route is POST-only and should not be tested by repeatedly sending live emails.
+
+[Vercel automation access documentation](https://vercel.com/docs/deployment-protection/methods-to-bypass-deployment-protection/protection-bypass-automation)

@@ -24,7 +24,7 @@ const sendWithResend = async ({ email, subject, message, html, token }) => {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: process.env.EMAIL_FROM || 'Scout <onboarding@resend.dev>',
+        from: process.env.EMAIL_FROM || 'scout.seven.app@gmail.com>',
         to: [email],
         subject,
         text: message,
