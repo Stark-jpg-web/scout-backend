@@ -42,6 +42,16 @@ exports.requestAccess = catchAsync(async (req, res, next) => {
       code: err.code,
       responseCode: err.responseCode,
       hint,
+      ...(err.code === 'EAUTH' && {
+        smtpHost: process.env.SMTP_HOST,
+        smtpUser: process.env.SMTP_USER,
+        smtpPasswordLength: process.env.SMTP_PASS?.length || 0,
+        smtpPasswordHasWhitespace: /\s/.test(process.env.SMTP_PASS || ''),
+        smtpResponse: providerResponse
+          .replaceAll(process.env.SMTP_PASS || '\u0000', '[redacted]')
+          .replaceAll(process.env.SMTP_TOKEN || '\u0000', '[redacted]')
+          .slice(0, 600),
+      }),
     });
   }
   res.status(202).json({
