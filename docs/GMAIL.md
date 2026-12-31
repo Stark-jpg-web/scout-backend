@@ -16,7 +16,7 @@ SMTP_PASS=YOUR_GOOGLE_APP_PASSWORD
 ```
 
 4. Deploy the backend code containing explicit provider selection and redeploy with these environment variables. The old `SMTP_TOKEN` can remain configured. `EMAIL_PROVIDER=smtp` explicitly selects SMTP.
-5. Request one sign-in link and one password-reset email for your own Scout account. Confirm the visible sender, delivery and links to `https://scout-seven-gamma.vercel.app`. Actual delivery remains unverified until a real Gmail credential is configured and a message is received.
+5. Request a sign-in link and, for an existing Scout account, a password-reset email. Confirm the visible sender, delivery and links to `https://scout-seven-gamma.vercel.app`. The public API intentionally returns a generic response even when sending fails, so also check the inbox and Vercel runtime logs. Gmail accepting a message confirms submission, while seeing it in the inbox confirms delivery.
 
 These values belong in the backend project. The frontend should retain its `/api/v1` proxy configuration. Do not use a normal Google password or a Resend API key as the Gmail SMTP password. Google controls sender limits and delivery. Never commit the app password.
 

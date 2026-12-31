@@ -31,6 +31,9 @@ exports.requestAccess = catchAsync(async (req, res, next) => {
     if (/only send.*(testing|own)|verify a domain/i.test(providerResponse)) {
       hint =
         'Resend test sender requires the recipient to be your Resend account email. Other recipients require a verified sender domain.';
+    } else if (err.code === 'EAUTH') {
+      hint =
+        'Check SMTP_USER and SMTP_PASS for the configured SMTP_HOST, then redeploy the backend.';
     } else if (err.responseCode === 401 || err.responseCode === 403) {
       hint =
         'Check SMTP_TOKEN and EMAIL_FROM in the production environment variables.';
@@ -42,16 +45,6 @@ exports.requestAccess = catchAsync(async (req, res, next) => {
       code: err.code,
       responseCode: err.responseCode,
       hint,
-      ...(err.code === 'EAUTH' && {
-        smtpHost: process.env.SMTP_HOST,
-        smtpUser: process.env.SMTP_USER,
-        smtpPasswordLength: process.env.SMTP_PASS?.length || 0,
-        smtpPasswordHasWhitespace: /\s/.test(process.env.SMTP_PASS || ''),
-        smtpResponse: providerResponse
-          .replaceAll(process.env.SMTP_PASS || '\u0000', '[redacted]')
-          .replaceAll(process.env.SMTP_TOKEN || '\u0000', '[redacted]')
-          .slice(0, 600),
-      }),
     });
   }
   res.status(202).json({

@@ -240,7 +240,8 @@ exports.forgotPassword = catchAsync(async (req, res, next) => {
         hint =
           'Resend test sender requires the recipient to be your Resend account email. Other recipients require a verified sender domain.';
       } else if (err.code === 'EAUTH') {
-        hint = 'Check SMTP_TOKEN and restart the backend after changing it.';
+        hint =
+          'Check SMTP_USER and SMTP_PASS for the configured SMTP_HOST, then redeploy the backend.';
       } else if (['EDNS', 'ECONNECTION', 'ETIMEDOUT'].includes(err.code)) {
         hint =
           'Cannot reach the SMTP server. Check DNS, firewall and network access.';
