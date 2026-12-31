@@ -43,6 +43,15 @@ app.use(
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
+app.use('/api/v1', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  if (
+    !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+    req.headers['sec-fetch-site'] === 'cross-site'
+  )
+    return next(new AppError('Cross-site requests are not allowed.', 403));
+  return next();
+});
 if (process.env.NODE_ENV === 'development') {
   morgan.token('scout-url', (req) =>
     req.originalUrl.replace(/(\/resetPassword\/)[^/?]+/g, '$1[redacted]'),
@@ -112,7 +121,7 @@ app.use('/api/v1/discussions', discussionRouter);
 
 // handling unhandled routes (middleware)
 app.use((req, res, next) => {
-  next(new AppError(`Can't find ${req.originalUrl} on this server!`, 404));
+  next(new AppError('API route unavailable.', 404));
 });
 
 // global error handler middleware
