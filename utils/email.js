@@ -24,7 +24,7 @@ const sendWithResend = async ({ email, subject, message, html, token }) => {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        from: process.env.EMAIL_FROM || 'scout.seven.app@gmail.com>',
+        from: process.env.EMAIL_FROM || 'Scout <onboarding@resend.dev>',
         to: [email],
         subject,
         text: message,
@@ -67,6 +67,8 @@ const sendWithSmtp = async ({ email, subject, message, html }) => {
     host: process.env.SMTP_HOST || process.env.MAILTRAP_HOST,
     port,
     secure: port === 465, // 465 uses implicit TLS; 587/2525 use STARTTLS
+    requireTLS: port !== 465,
+    greetingTimeout: EMAIL_TIMEOUT_MS,
     connectionTimeout: EMAIL_TIMEOUT_MS,
     socketTimeout: EMAIL_TIMEOUT_MS,
     auth: {
@@ -86,7 +88,24 @@ const sendWithSmtp = async ({ email, subject, message, html }) => {
 
 exports.sendEmail = async ({ email, subject, message, html }) => {
   const token = process.env.SMTP_TOKEN;
-  if (token) {
+  const provider = process.env.EMAIL_PROVIDER || 'auto';
+  if (!['auto', 'resend', 'smtp'].includes(provider)) {
+    throw new Error('EMAIL_PROVIDER must be auto, resend or smtp.');
+  }
+  if (provider === 'resend' && !token) {
+    throw new Error('Resend requires SMTP_TOKEN.');
+  }
+  if (
+    provider === 'smtp' &&
+    ![
+      process.env.SMTP_HOST,
+      process.env.SMTP_USER,
+      process.env.SMTP_PASS,
+    ].every(Boolean)
+  ) {
+    throw new Error('SMTP requires SMTP_HOST, SMTP_USER and SMTP_PASS.');
+  }
+  if (provider !== 'smtp' && token) {
     return sendWithResend({ email, subject, message, html, token });
   }
   return sendWithSmtp({ email, subject, message, html });

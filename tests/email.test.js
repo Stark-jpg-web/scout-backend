@@ -3,6 +3,64 @@ const assert = require('node:assert/strict');
 const nodemailer = require('nodemailer');
 const { sendEmail } = require('../utils/email');
 
+test('Gmail SMTP can be selected explicitly while a Resend token remains configured', async () => {
+  const fields = [
+    'EMAIL_PROVIDER',
+    'SMTP_TOKEN',
+    'SMTP_HOST',
+    'SMTP_USER',
+    'SMTP_PASS',
+    'SMTP_PORT',
+    'EMAIL_FROM',
+  ];
+  const previous = Object.fromEntries(
+    fields.map((field) => [field, process.env[field]]),
+  );
+  const originalTransport = nodemailer.createTransport;
+  const originalFetch = global.fetch;
+  let options;
+  let delivered;
+  try {
+    Object.assign(process.env, {
+      EMAIL_PROVIDER: 'smtp',
+      SMTP_TOKEN: 'unused-resend-token',
+      SMTP_HOST: 'smtp.gmail.com',
+      SMTP_USER: 'scout.seven.app@gmail.com',
+      SMTP_PASS: 'test-app-password',
+      SMTP_PORT: '465',
+      EMAIL_FROM: 'Scout <scout.seven.app@gmail.com>',
+    });
+    global.fetch = async () => {
+      throw new Error('Gmail must not use the Resend API');
+    };
+    nodemailer.createTransport = (config) => {
+      options = config;
+      return {
+        sendMail: async (message) => {
+          delivered = message;
+          return { messageId: 'gmail-test' };
+        },
+      };
+    };
+    await sendEmail({
+      email: 'recipient@example.com',
+      subject: 'Scout',
+      message: 'A test',
+    });
+    assert.equal(options.host, 'smtp.gmail.com');
+    assert.equal(options.secure, true);
+    assert.equal(options.auth.user, 'scout.seven.app@gmail.com');
+    assert.equal(delivered.from, 'Scout <scout.seven.app@gmail.com>');
+  } finally {
+    nodemailer.createTransport = originalTransport;
+    global.fetch = originalFetch;
+    fields.forEach((field) => {
+      if (previous[field] === undefined) delete process.env[field];
+      else process.env[field] = previous[field];
+    });
+  }
+});
+
 test('SMTP settings work when the HTTPS token is absent', async () => {
   const keys = [
     'SMTP_TOKEN',
