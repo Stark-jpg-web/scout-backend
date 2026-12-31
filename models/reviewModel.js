@@ -4,6 +4,11 @@ const reviewSchema = new mongoose.Schema(
   {
     mediaTitle: { type: String, maxlength: 300, trim: true },
     deletedAt: Date,
+    removedByModeration: Boolean,
+    moderation: {
+      type: { actor: mongoose.Schema.Types.ObjectId, reason: String },
+      select: false,
+    },
     mediaId: {
       type: Number,
       required: [true, 'Review must belong to a TMDB media item'],

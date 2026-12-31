@@ -7,8 +7,10 @@ const Library = require('../models/libraryModel');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
 const { validateProfile } = require('../utils/profileValidation');
+const { sharedStore } = require('../middlewares/mongoRateLimitStore');
 
 exports.writeLimiter = rateLimit({
+  ...sharedStore('profile-write'),
   windowMs: 15 * 60 * 1000,
   limit: 60,
   keyGenerator: (req) => String(req.user.id),
@@ -16,6 +18,7 @@ exports.writeLimiter = rateLimit({
   legacyHeaders: false,
 });
 exports.avatarLimiter = rateLimit({
+  ...sharedStore('avatar'),
   windowMs: 15 * 60 * 1000,
   limit: 10,
   keyGenerator: (req) => String(req.user.id),
@@ -247,12 +250,14 @@ exports.publicProfile = catchAsync(async (req, res) => {
   if (user.status?.expiresAt && new Date(user.status.expiresAt) <= new Date())
     delete user.status;
   const activityPrivacy = user.preferences?.activityPrivacy || 'public';
-  const activity = ['public', 'friends'].includes(activityPrivacy)
-    ? buildActivity(
-        await Library.find({ user: user._id }).sort({ updatedAt: -1 }).lean(),
-        12,
-      )
-    : [];
+  // The public endpoint has no verified friendship context.
+  const activity =
+    activityPrivacy === 'public'
+      ? buildActivity(
+          await Library.find({ user: user._id }).sort({ updatedAt: -1 }).lean(),
+          12,
+        )
+      : [];
   res.json({
     status: 'success',
     data: {

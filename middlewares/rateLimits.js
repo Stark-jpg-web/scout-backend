@@ -1,7 +1,9 @@
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+const { sharedStore } = require('./mongoRateLimitStore');
 
 // Broad abuse protection for all /api/v1 routes.
 const apiLimiter = rateLimit({
+  ...sharedStore('api'),
   windowMs: 15 * 60 * 1000,
   limit: 1000,
   standardHeaders: 'draft-7',
@@ -15,6 +17,7 @@ const apiLimiter = rateLimit({
 
 // Stricter cap for credential endpoints (login, signup, password reset).
 const authLimiter = rateLimit({
+  ...sharedStore('auth'),
   windowMs: 15 * 60 * 1000,
   limit: 20,
   standardHeaders: 'draft-7',
@@ -27,6 +30,7 @@ const authLimiter = rateLimit({
 });
 
 const forgotPasswordLimiter = rateLimit({
+  ...sharedStore('mailbox'),
   windowMs: 15 * 60 * 1000,
   limit: 5,
   standardHeaders: 'draft-7',
@@ -36,7 +40,7 @@ const forgotPasswordLimiter = rateLimit({
       typeof req.body?.email === 'string'
         ? req.body.email.trim().toLowerCase()
         : '';
-    return `${ipKeyGenerator(req.ip)}:${email}`;
+    return email || ipKeyGenerator(req.ip);
   },
   message: {
     status: 'fail',
@@ -46,6 +50,7 @@ const forgotPasswordLimiter = rateLimit({
 
 // Bulk guest-to-cloud sync is expensive: cap per authenticated user.
 const syncLimiter = rateLimit({
+  ...sharedStore('sync'),
   windowMs: 15 * 60 * 1000,
   limit: 20,
   standardHeaders: 'draft-7',

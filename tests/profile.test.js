@@ -12,6 +12,49 @@ const {
   validateProfile,
 } = require('../utils/profileValidation');
 
+test('public profile activity respects privacy without querying a private library', async (t) => {
+  let activityPrivacy = 'friends';
+  t.mock.method(User, 'findOne', () => ({
+    select: () => ({
+      lean: async () => ({
+        username: 'reader',
+        preferences: { activityPrivacy },
+      }),
+    }),
+  }));
+  const findLibrary = t.mock.method(Library, 'find', () => ({
+    sort: () => ({
+      lean: async () => [
+        {
+          mediaId: 42,
+          mediaType: 'tv',
+          title: 'Show',
+          isFavorite: true,
+          favoriteAt: new Date(),
+        },
+      ],
+    }),
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => {
+    server.once('listening', resolve);
+  });
+  t.after(() => server.close());
+  const fetchProfile = async () => {
+    const response = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/v1/users/profile/reader`,
+    );
+    assert.equal(response.status, 200);
+    return (await response.json()).data.user;
+  };
+  assert.deepEqual((await fetchProfile()).activity, []);
+  activityPrivacy = 'private';
+  assert.deepEqual((await fetchProfile()).activity, []);
+  assert.equal(findLibrary.mock.callCount(), 0);
+  activityPrivacy = 'public';
+  assert.equal((await fetchProfile()).activity[0].mediaId, 42);
+});
+
 test('profile validation rejects invalid birthdays, nested injection, oversized lists and expired statuses', () => {
   assert.equal(validBirthDate('2000-02-29'), true);
   [

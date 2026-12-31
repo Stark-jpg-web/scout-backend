@@ -126,6 +126,14 @@ const userSchema = new mongoose.Schema(
       default: true,
       select: false,
     },
+    accountRemoval: {
+      type: {
+        actor: mongoose.Schema.Types.ObjectId,
+        reason: String,
+        at: Date,
+      },
+      select: false,
+    },
   },
   {
     timestamps: true,

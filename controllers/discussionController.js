@@ -5,6 +5,7 @@ const Reply = require('../models/replyModel');
 const Library = require('../models/libraryModel');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
+const moderationReason = require('../utils/moderationReason');
 const {
   parseMediaTarget,
   parseRating,
@@ -52,6 +53,7 @@ const serialize = (doc, viewerId) => {
     createdAt: source.createdAt,
     updatedAt: source.updatedAt,
     deleted,
+    removedByModeration: deleted && source.removedByModeration === true,
     user:
       deleted || !author
         ? null
@@ -110,7 +112,12 @@ exports.list = catchAsync(async (req, res) => {
     .lean();
   const selected = docs.slice(0, pageSize);
   const replyCounts = await Reply.aggregate([
-    { $match: { review: { $in: selected.map((doc) => doc._id) } } },
+    {
+      $match: {
+        review: { $in: selected.map((doc) => doc._id) },
+        removedByModeration: { $ne: true },
+      },
+    },
     { $group: { _id: '$review', count: { $sum: 1 } } },
   ]);
   const counts = new Map(
@@ -148,19 +155,29 @@ exports.saveReview = catchAsync(async (req, res) => {
   if (rating === null)
     throw new AppError('Choose a rating from 1 to 10 for your review.', 400);
   const snapshot = pickSnapshot(req.body);
-  await Library.findOneAndUpdate(
-    { ...target, user: req.user.id },
-    { $set: { ...snapshot, userRating: rating } },
-    { upsert: true, new: true, runValidators: true },
-  );
+  const reviewTarget = { ...target, user: req.user.id, parentCommentId: null };
   const doc = await Review.findOneAndUpdate(
-    { ...target, user: req.user.id, parentCommentId: null },
+    { ...reviewTarget, removedByModeration: { $ne: true } },
     {
       $set: { ...fields, rating, mediaTitle: snapshot.title || '' },
       $unset: { deletedAt: 1 },
     },
     { upsert: true, new: true, runValidators: true },
-  ).populate('user', authorFields);
+  )
+    .populate('user', authorFields)
+    .catch(async (err) => {
+      if (
+        err.code === 11000 &&
+        (await Review.exists({ ...reviewTarget, removedByModeration: true }))
+      )
+        throw new AppError('Your review was removed by moderation.', 403);
+      throw err;
+    });
+  await Library.findOneAndUpdate(
+    { ...target, user: req.user.id },
+    { $set: { ...snapshot, userRating: rating } },
+    { upsert: true, new: true, runValidators: true },
+  );
   res.status(200).json({
     status: 'success',
     data: { comment: serialize(doc, req.user.id) },
@@ -173,7 +190,10 @@ exports.replies = catchAsync(async (req, res) => {
   )
     throw new AppError('Discussion unavailable', 404);
   const page = pageNumber(req.query.page);
-  const docs = await Reply.find({ review: req.params.id })
+  const docs = await Reply.find({
+    review: req.params.id,
+    removedByModeration: { $ne: true },
+  })
     .sort({ createdAt: 1, _id: 1 })
     .skip((page - 1) * pageSize)
     .limit(pageSize + 1)
@@ -232,15 +252,21 @@ exports.edit = catchAsync(async (req, res) => {
 });
 exports.remove = catchAsync(async (req, res) => {
   const { Model, doc } = await getDocument(req);
-  if (
-    String(doc.user?._id || doc.user) !== req.user.id &&
-    !['admin', 'moderator'].includes(req.user.role)
-  )
+  const isModeration = String(doc.user?._id || doc.user) !== req.user.id;
+  if (isModeration && !['admin', 'moderator'].includes(req.user.role))
     throw new AppError('You can only remove your own comments.', 403);
+  const reason = isModeration ? moderationReason(req.body?.reason) : undefined;
   await Model.findOneAndUpdate(
-    { _id: doc._id },
+    { _id: doc._id, deletedAt: { $exists: false } },
     {
-      $set: { content: '[removed]', deletedAt: new Date() },
+      $set: {
+        content: '[removed]',
+        deletedAt: new Date(),
+        ...(isModeration && {
+          removedByModeration: true,
+          moderation: { actor: req.user.id, reason },
+        }),
+      },
       $unset: { rating: 1, reactions: 1 },
     },
     { new: true },

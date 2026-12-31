@@ -95,6 +95,12 @@ router
   .patch(authController.protect, authController.updateMyPassword);
 router.route('/logout').post(authController.logout);
 router.delete('/deleteMe', authController.protect, userController.deleteMe);
+router.get(
+  '/:id/deletion-eligibility',
+  authController.protect,
+  authController.restrictTo('admin'),
+  userController.deletionEligibility,
+);
 router
   .route('/:id')
   .get(
@@ -104,7 +110,8 @@ router
   )
   .delete(
     authController.protect,
-    authController.restrictToOwnerOrAdmin,
+    authController.restrictTo('admin'),
+    authLimiter,
     userController.deleteUser,
   )
   .patch(

@@ -2,9 +2,11 @@ const express = require('express');
 const { rateLimit } = require('express-rate-limit');
 const auth = require('../controllers/authController');
 const discussion = require('../controllers/discussionController');
+const { sharedStore } = require('../middlewares/mongoRateLimitStore');
 
 const router = express.Router();
 const writes = rateLimit({
+  ...sharedStore('discussion'),
   windowMs: 15 * 60 * 1000,
   limit: 100,
   keyGenerator: (req) => req.user.id,

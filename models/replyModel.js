@@ -12,6 +12,11 @@ const replySchema = new mongoose.Schema(
     content: { type: String, required: true, trim: true, maxlength: 2000 },
     containsSpoilers: { type: Boolean, default: false },
     deletedAt: Date,
+    removedByModeration: Boolean,
+    moderation: {
+      type: { actor: mongoose.Schema.Types.ObjectId, reason: String },
+      select: false,
+    },
     reactions: {
       like: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
       love: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
