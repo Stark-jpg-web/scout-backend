@@ -44,6 +44,9 @@ test('comments accept more than 2000 characters and still require content', () =
   );
 });
 test('a repeated report deletion increments the author once and resolves all pending reports', async (t) => {
+  t.mock.method(require('../models/blockModel'), 'exists', () => ({
+    session: async () => false,
+  }));
   let count = 0,
     status = 'pending',
     deleted = false;

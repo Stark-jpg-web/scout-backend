@@ -1,0 +1,353 @@
+const mongoose = require('mongoose');
+const User = require('../models/userModel');
+const Follow = require('../models/followModel');
+const Block = require('../models/blockModel');
+const Notification = require('../models/notificationModel');
+const { notify } = require('../utils/notifications');
+const access = require('../utils/socialAccess');
+const catchAsync = require('../utils/catchAsync');
+const AppError = require('../utils/appError');
+const valid = (id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id);
+const countActive = async (filter, other) => {
+  const rows = await Follow.aggregate([
+    { $match: filter },
+    {
+      $lookup: {
+        from: 'users',
+        localField: other,
+        foreignField: '_id',
+        as: 'account',
+      },
+    },
+    {
+      $match: {
+        'account.0': { $exists: true },
+        'account.active': { $ne: false },
+      },
+    },
+    { $count: 'count' },
+  ]);
+  return rows[0]?.count || 0;
+};
+const page = (req) =>
+  Math.max(1, Math.min(10000, parseInt(req.query.page, 10) || 1));
+const brief = 'firstName username name avatar.url';
+exports.summary = catchAsync(async (req, res) => {
+  const id = req.params.id === 'me' ? req.user?.id : req.params.id;
+  if (!valid(id)) throw new AppError('Profile unavailable', 404);
+  const owner = await User.findById(id).select('preferences').lean();
+  if (!owner) throw new AppError('Profile unavailable', 404);
+  const context = await access.relationship(req.viewerId || req.user?.id, id);
+  const [followers, following, ownBlock] = await Promise.all([
+    access.canView(owner.preferences?.followersPrivacy || 'public', context)
+      ? countActive(
+          { following: new mongoose.Types.ObjectId(id), status: 'accepted' },
+          'follower',
+        )
+      : null,
+    access.canView(owner.preferences?.followingPrivacy || 'public', context)
+      ? countActive(
+          { follower: new mongoose.Types.ObjectId(id), status: 'accepted' },
+          'following',
+        )
+      : null,
+    req.viewerId ? Block.exists({ blocker: req.viewerId, blocked: id }) : null,
+  ]);
+  res.json({
+    data: {
+      followers,
+      following,
+      status: context.status || 'none',
+      blocked: context.blocked,
+      blockedByMe: !!ownBlock,
+      followMode: owner.preferences?.followMode || 'everyone',
+    },
+  });
+});
+exports.list = catchAsync(async (req, res) => {
+  const id = req.params.id;
+  if (!valid(id) || !['followers', 'following'].includes(req.params.kind))
+    throw new AppError('List unavailable', 404);
+  const owner = await User.findById(id).select('preferences').lean();
+  if (!owner) throw new AppError('List unavailable', 404);
+  const context = await access.relationship(req.viewerId, id);
+  if (
+    !access.canView(
+      owner.preferences?.[req.params.kind + 'Privacy'] || 'public',
+      context,
+    )
+  )
+    throw new AppError('This list is private', 403);
+  const followers = req.params.kind === 'followers',
+    current = page(req);
+  const records = await Follow.find({
+    [followers ? 'following' : 'follower']: id,
+    status: 'accepted',
+  })
+    .sort({ _id: -1 })
+    .skip((current - 1) * 20)
+    .limit(21)
+    .populate(followers ? 'follower' : 'following', brief)
+    .lean();
+  const blocked = new Set((await access.blockedIds(req.viewerId)).map(String));
+  res.json({
+    data: {
+      users: records
+        .slice(0, 20)
+        .map((f) => f[followers ? 'follower' : 'following'])
+        .filter((u) => u && !blocked.has(String(u._id))),
+      hasMore: records.length > 20,
+      page: current,
+    },
+  });
+});
+exports.manage = catchAsync(async (req, res) => {
+  const id = req.params.id,
+    actor = req.user.id,
+    action = req.params.action;
+  if (
+    !valid(id) ||
+    id === actor ||
+    ![
+      'follow',
+      'unfollow',
+      'cancel',
+      'approve',
+      'reject',
+      'remove',
+      'block',
+      'unblock',
+    ].includes(action)
+  )
+    throw new AppError('Invalid relationship action', 400);
+  const session = await mongoose.startSession();
+  let state = 'none';
+  try {
+    await session.withTransaction(async () => {
+      // Serialize concurrent relationship, block, and privacy writes involving either account.
+      for (const userId of [id, actor].sort()) {
+        const result = await User.updateOne(
+          { _id: userId, active: { $ne: false } },
+          { $inc: { socialVersion: 1 } },
+          { session },
+        );
+        if (!result.matchedCount)
+          throw new AppError('Account unavailable', 404);
+      }
+      const owner = await User.findById(id)
+        .select('preferences username')
+        .session(session);
+      if (!owner) throw new AppError('Account unavailable', 404);
+      if (action === 'block') {
+        await Block.updateOne(
+          { blocker: actor, blocked: id },
+          { $setOnInsert: { blocker: actor, blocked: id } },
+          { upsert: true, session },
+        );
+        await Follow.deleteMany({
+          $or: [
+            { follower: actor, following: id },
+            { follower: id, following: actor },
+          ],
+        }).session(session);
+        await Notification.deleteMany({
+          $or: [
+            { recipient: actor, actor: id },
+            { recipient: id, actor },
+          ],
+        }).session(session);
+        state = 'blocked';
+        return;
+      }
+      if (action === 'unblock') {
+        await Block.deleteOne({ blocker: actor, blocked: id }).session(session);
+        return;
+      }
+      if (action === 'unfollow' || action === 'cancel') {
+        await Notification.deleteMany({
+          recipient: id,
+          key: { $regex: '^follow-request:' + actor + ':' },
+        }).session(session);
+        await Follow.deleteOne({
+          follower: actor,
+          following: id,
+          ...(action === 'cancel' ? { status: 'pending' } : {}),
+        }).session(session);
+        return;
+      }
+      if (action === 'remove' || action === 'reject') {
+        await Follow.deleteOne({
+          follower: id,
+          following: actor,
+          ...(action === 'reject'
+            ? { status: 'pending' }
+            : { status: 'accepted' }),
+        }).session(session);
+        await Notification.deleteMany({
+          recipient: actor,
+          key: { $regex: '^follow-request:' + id + ':' },
+        }).session(session);
+        return;
+      }
+      if (
+        await Block.exists({
+          $or: [
+            { blocker: actor, blocked: id },
+            { blocker: id, blocked: actor },
+          ],
+        }).session(session)
+      )
+        throw new AppError('Relationship unavailable', 403);
+      if (action === 'approve') {
+        const edge = await Follow.findOneAndUpdate(
+          { follower: id, following: actor, status: 'pending' },
+          { $set: { status: 'accepted' } },
+          { new: true, session },
+        );
+        if (edge && owner.preferences?.followNotifications !== false)
+          await notify({
+            recipient: id,
+            actor,
+            key: 'follow-approved:' + edge._id,
+            type: 'follow_approved',
+            url: '/u/' + actor,
+            session,
+          });
+        await Notification.deleteMany({
+          recipient: actor,
+          key: { $regex: '^follow-request:' + id + ':' },
+        }).session(session);
+        state = 'accepted';
+        return;
+      }
+      const existing = await Follow.findOne({
+        follower: actor,
+        following: id,
+      }).session(session);
+      if (existing) {
+        state = existing.status;
+        return;
+      }
+      state =
+        owner.preferences?.followMode === 'approval' ? 'pending' : 'accepted';
+      const [edge] = await Follow.create(
+        [{ follower: actor, following: id, status: state }],
+        { session },
+      );
+      if (owner.preferences?.followNotifications !== false)
+        await notify({
+          recipient: id,
+          actor,
+          key:
+            (state === 'pending' ? 'follow-request:' : 'follow:') +
+            actor +
+            ':' +
+            edge._id,
+          type: state === 'pending' ? 'follow_request' : 'follow',
+          url: state === 'pending' ? '/profile?tab=privacy' : '/u/' + actor,
+          session,
+        });
+    });
+  } finally {
+    await session.endSession();
+  }
+  res.json({ data: { status: state } });
+});
+exports.requests = catchAsync(async (req, res) => {
+  const current = page(req),
+    items = await Follow.find({ following: req.user.id, status: 'pending' })
+      .sort({ _id: -1 })
+      .skip((current - 1) * 20)
+      .limit(21)
+      .populate('follower', brief)
+      .lean();
+  res.json({
+    data: {
+      users: items
+        .slice(0, 20)
+        .map((e) => e.follower)
+        .filter(Boolean),
+      hasMore: items.length > 20,
+      page: current,
+    },
+  });
+});
+exports.blocks = catchAsync(async (req, res) => {
+  const current = page(req),
+    items = await Block.find({ blocker: req.user.id })
+      .sort({ _id: -1 })
+      .skip((current - 1) * 20)
+      .limit(21)
+      .populate('blocked', brief)
+      .lean();
+  res.json({
+    data: {
+      users: items
+        .slice(0, 20)
+        .map((e) => e.blocked)
+        .filter(Boolean),
+      hasMore: items.length > 20,
+      page: current,
+    },
+  });
+});
+
+exports.collection = catchAsync(async (req, res) => {
+  const Library = require('../models/libraryModel');
+  const kind = req.params.kind;
+  if (!['favorites', 'watchlist'].includes(kind))
+    throw new AppError('Collection unavailable', 404);
+  const name = req.params.username;
+  if (typeof name !== 'string' || name.length > 80)
+    throw new AppError('Profile unavailable', 404);
+  const owner = await User.findOne(
+    valid(name) ? { _id: name } : { $or: [{ username: name }, { name }] },
+  )
+    .select('firstName name username avatar.url preferences')
+    .lean();
+  if (!owner) throw new AppError('Profile unavailable', 404);
+  const context = await access.relationship(req.viewerId, owner._id);
+  if (
+    !access.canView(
+      owner.preferences?.[
+        kind === 'favorites' ? 'favoritesPrivacy' : 'watchlistPrivacy'
+      ] || 'public',
+      context,
+    )
+  )
+    throw new AppError('This collection is private', 403);
+  const current = page(req),
+    limit = Number(req.query.limit) === 6 ? 6 : 24;
+  const filter = {
+    user: owner._id,
+    [kind === 'favorites' ? 'isFavorite' : 'isWatchlisted']: true,
+  };
+  if (['movie', 'tv'].includes(req.query.type))
+    filter.mediaType = req.query.type;
+  const docs = await Library.find(filter)
+    .sort({ updatedAt: -1, _id: -1 })
+    .skip((current - 1) * limit)
+    .limit(limit + 1)
+    .lean();
+  res.json({
+    data: {
+      owner: {
+        _id: owner._id,
+        username: owner.username || owner.name,
+        firstName: owner.firstName,
+        avatar: owner.avatar,
+      },
+      items: docs.slice(0, limit).map((d) => ({
+        id: d.mediaId,
+        media_type: d.mediaType,
+        title: d.title,
+        poster_path: d.posterPath,
+        release_date: d.releaseDate,
+        genre_ids: d.genreIds || [],
+        vote_average: d.voteAverage,
+      })),
+      hasMore: docs.length > limit,
+      page: current,
+    },
+  });
+});

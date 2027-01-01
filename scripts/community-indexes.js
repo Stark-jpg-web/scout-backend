@@ -4,6 +4,8 @@ async function main() {
   await connect();
   await require('../models/reportModel').createIndexes();
   await require('../models/notificationModel').createIndexes();
+  await require('../models/followModel').createIndexes();
+  await require('../models/blockModel').createIndexes();
   console.log('Community indexes ready');
 }
 main()

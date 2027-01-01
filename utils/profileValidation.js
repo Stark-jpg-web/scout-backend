@@ -55,18 +55,26 @@ function validateProfile(section, body) {
     check('favoriteGenres', (v) => ids(v, 20));
   }
   if (section === 'preferences') {
+    check('followMode', (v) => ['everyone', 'approval'].includes(v));
+    check('followersPrivacy', (v) =>
+      ['public', 'followers', 'only_me'].includes(v),
+    );
+    check('followingPrivacy', (v) =>
+      ['public', 'followers', 'only_me'].includes(v),
+    );
+    check('followNotifications', (v) => typeof v === 'boolean');
     check('theme', (v) => ['light', 'dark', 'system'].includes(v));
     check('language', (v) => ['en', 'ar'].includes(v));
     check('reducedMotion', (v) => typeof v === 'boolean');
     check('accentColor', (v) => ['gold', 'sage', 'rose', 'blue'].includes(v));
     check('activityPrivacy', (v) =>
-      ['public', 'friends', 'only_me'].includes(v),
+      ['public', 'friends', 'followers', 'only_me'].includes(v),
     );
     check('favoritesPrivacy', (v) =>
-      ['public', 'friends', 'only_me'].includes(v),
+      ['public', 'friends', 'followers', 'only_me'].includes(v),
     );
     check('watchlistPrivacy', (v) =>
-      ['public', 'friends', 'only_me'].includes(v),
+      ['public', 'friends', 'followers', 'only_me'].includes(v),
     );
   }
   if (section === 'favorites') {

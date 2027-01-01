@@ -29,7 +29,16 @@ router.post(
   accountAccessController.verifyAccess,
 );
 
-router.get('/profile/:username', profile.publicProfile);
+router.get(
+  '/profile/:username/collections/:kind',
+  require('../controllers/discussionController').optionalViewer,
+  require('../controllers/socialController').collection,
+);
+router.get(
+  '/profile/:username',
+  require('../controllers/discussionController').optionalViewer,
+  profile.publicProfile,
+);
 router.get('/badges/early-bird', badges.availability);
 router.get('/me/badges', authController.protect, badges.mine);
 router.patch(
