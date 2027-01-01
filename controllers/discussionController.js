@@ -141,6 +141,28 @@ exports.list = catchAsync(async (req, res) => {
   const counts = new Map(
     replyCounts.map((item) => [String(item._id), item.count]),
   );
+  const ratingStats = await Review.aggregate([
+    {
+      $match: {
+        ...target,
+        parentCommentId: null,
+        deletedAt: { $exists: false },
+        removedByModeration: { $ne: true },
+        rating: { $exists: true, $ne: null },
+      },
+    },
+    {
+      $group: {
+        _id: null,
+        average: { $avg: '$rating' },
+        count: { $sum: 1 },
+      },
+    },
+  ]);
+  const average = ratingStats[0]?.average
+    ? Math.round(ratingStats[0].average * 10) / 10
+    : 0;
+  const ratingCount = ratingStats[0]?.count || 0;
   res.json({
     status: 'success',
     data: {
@@ -149,6 +171,7 @@ exports.list = catchAsync(async (req, res) => {
         replyCount: counts.get(String(doc._id)) || 0,
       })),
       hasMore: docs.length > pageSize,
+      ratingStats: { average, count: ratingCount },
       page,
     },
   });
