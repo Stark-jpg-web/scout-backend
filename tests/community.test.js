@@ -147,3 +147,48 @@ test('notification read updates only the authenticated recipient and supplied ID
   assert.ok(update.$set.readAt);
   assert.ok(update.$set.seenAt);
 });
+test('notifications list populates safe actor fields without email', async (t) => {
+  let populatedPath;
+  let populatedSelect;
+  const mockQuery = {
+    sort() {
+      return this;
+    },
+    skip() {
+      return this;
+    },
+    limit() {
+      return this;
+    },
+    populate(path, select) {
+      populatedPath = path;
+      populatedSelect = select;
+      return this;
+    },
+    lean: async () => [
+      {
+        _id: id,
+        type: 'reply',
+        url: '/movie/1',
+        actor: {
+          _id: reporter,
+          firstName: 'Ali',
+          username: 'xerinw1',
+          avatar: {
+            url: 'https://res.cloudinary.com/demo/image/upload/a.webp',
+          },
+        },
+      },
+    ],
+  };
+  t.mock.method(Notification, 'find', () => mockQuery);
+  t.mock.method(Notification, 'countDocuments', async () => 1);
+  const res = await invoke(controller.notifications, {
+    query: { page: '1' },
+    user: { id: author },
+  });
+  assert.equal(populatedPath, 'actor');
+  assert.equal(populatedSelect, 'firstName lastName username avatar.url');
+  assert.equal(populatedSelect.includes('email'), false);
+  assert.equal(res.data.items[0].actor.username, 'xerinw1');
+});

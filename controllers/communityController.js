@@ -174,6 +174,7 @@ exports.notifications = catchAsync(async (req, res) => {
       .sort({ createdAt: -1, _id: -1 })
       .skip((page - 1) * 30)
       .limit(31)
+      .populate('actor', 'firstName lastName username avatar.url')
       .lean(),
     Notification.countDocuments({
       recipient: req.user.id,
