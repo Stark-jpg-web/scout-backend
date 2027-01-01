@@ -78,6 +78,11 @@ class MongoRateLimitStore {
   }
 }
 
+const usesSharedStore = () =>
+  Boolean(process.env.VERCEL) ||
+  /^(1|true|yes|mongo)$/i.test(process.env.RATE_LIMIT_STORE || '');
+
+exports.usesSharedStore = usesSharedStore;
 exports.sharedStore = (prefix) =>
-  process.env.VERCEL ? { store: new MongoRateLimitStore(prefix) } : {};
+  usesSharedStore() ? { store: new MongoRateLimitStore(prefix) } : {};
 exports.MongoRateLimitStore = MongoRateLimitStore;

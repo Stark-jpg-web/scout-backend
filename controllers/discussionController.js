@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const Review = require('../models/reviewModel');
 const Reply = require('../models/replyModel');
 const Library = require('../models/libraryModel');
+const User = require('../models/userModel');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
 const moderationReason = require('../utils/moderationReason');
@@ -22,17 +23,29 @@ const pageNumber = (value) =>
   );
 const pageSize = 20;
 
-exports.optionalViewer = (req, res, next) => {
+exports.optionalViewer = async (req, res, next) => {
   try {
     const token =
       req.cookies?.jwt || req.headers.authorization?.replace(/^Bearer /, '');
     const payload = jwt.verify(token, process.env.JWT_SECRET, {
       algorithms: ['HS256'],
     });
-    if (payload.purpose === 'session' && validId(payload.id))
-      req.viewerId = payload.id;
+    if (payload.purpose === 'session' && validId(payload.id)) {
+      const viewer = await User.findById(payload.id).select(
+        '+active changedPasswordAt',
+      );
+      const changedAt = viewer?.changedPasswordAt
+        ? Math.floor(new Date(viewer.changedPasswordAt).getTime() / 1000)
+        : 0;
+      if (
+        viewer &&
+        viewer.active !== false &&
+        (!changedAt || payload.iat >= changedAt)
+      )
+        req.viewerId = payload.id;
+    }
   } catch {
-    /* Public reading also works with an expired session. */
+    /* Public reading also works with an expired or revoked session. */
   }
   next();
 };

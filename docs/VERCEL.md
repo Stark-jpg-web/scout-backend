@@ -78,7 +78,7 @@ Run `npm test` and `npm run lint` in both repositories and `npm run build` in th
 
 ## Operational limits
 
-The existing rate-limit counters are held per function instance, so they are best-effort across multiple instances. A shared external rate-limit store would be needed for globally consistent counters. Proxy traffic may share upstream IP-based limits. Cloudinary Free has usage quotas that should be monitored in its dashboard. Configure production origins explicitly. Preview environments should point at a separate development database and use matching frontend email-link origins.
+Rate-limit counters use a shared MongoDB collection on Vercel (`rateLimits`, with a TTL index on `expiresAt`) so concurrent instances share limits. Outside Vercel, local instances use in-memory counters unless `RATE_LIMIT_STORE=mongo` (or `true`) is set. Proxy traffic may share upstream IP-based limits. Cloudinary Free has usage quotas that should be monitored in its dashboard. Configure production origins explicitly. Unsafe requests must carry an allowed `Origin` or `Referer` (or come from a trusted non-browser client without browser fetch metadata). Preview environments should point at a separate development database and use matching frontend email-link origins.
 
 References are [Vercel Express](https://vercel.com/docs/frameworks/backend/express), [Vercel function limits](https://vercel.com/docs/functions/limitations), and [Cloudinary upload documentation](https://cloudinary.com/documentation/upload_images).
 

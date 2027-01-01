@@ -14,6 +14,17 @@ const {
 
 // Unknown emails still perform a password comparison to reduce timing differences.
 const dummyPasswordHash = bcrypt.hash('Scout-account-timing-placeholder', 12);
+const bcryptHashPattern = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
+
+function legacyPasswordMatches(candidate, stored) {
+  if (typeof candidate !== 'string' || typeof stored !== 'string') return false;
+  const candidateBytes = Buffer.from(candidate);
+  const storedBytes = Buffer.from(stored);
+  return (
+    candidateBytes.length === storedBytes.length &&
+    crypto.timingSafeEqual(candidateBytes, storedBytes)
+  );
+}
 
 const signToken = (id) =>
   jwt.sign({ id, purpose: 'session' }, process.env.JWT_SECRET, {
@@ -116,12 +127,27 @@ exports.login = catchAsync(async (req, res, next) => {
   }
   //checking if the user exists in the db and pass is correct
   const user = await User.findOne({ email }).select('+password');
+  const storedPassword = user?.password;
+  const hasBcryptHash =
+    typeof storedPassword === 'string' &&
+    bcryptHashPattern.test(storedPassword);
 
-  const passwordMatches = user
-    ? await user.correctPassword(password, user.password)
-    : await bcrypt.compare(password, await dummyPasswordHash);
+  let passwordMatches;
+  if (hasBcryptHash) {
+    passwordMatches = await user.correctPassword(password, storedPassword);
+  } else if (user && legacyPasswordMatches(password, storedPassword)) {
+    passwordMatches = true;
+  } else {
+    passwordMatches = await bcrypt.compare(password, await dummyPasswordHash);
+  }
   if (!user || !passwordMatches) {
     return next(new AppError('invalid email or password', 401));
+  }
+  // Upgrade legacy accounts that still store a plaintext password.
+  if (!hasBcryptHash) {
+    user.password = password;
+    user.passwordConfirm = password;
+    await user.save({ validateBeforeSave: false });
   }
   createJWTToken(user, 200, req, res);
 });

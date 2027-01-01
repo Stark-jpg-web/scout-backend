@@ -40,6 +40,42 @@ app.use(
   }),
 );
 
+function parseOrigin(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:'
+      ? url.origin
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function hasAllowedWriteOrigin(req) {
+  const allowed = new Set(allowedOrigins);
+  const ownOrigin = parseOrigin(`${req.protocol}://${req.get('host')}`);
+  if (ownOrigin) allowed.add(ownOrigin);
+
+  const { origin, referer } = req.headers;
+  if (origin !== undefined) {
+    if (origin === 'null' || !allowed.has(origin)) return false;
+  } else if (referer !== undefined) {
+    const refererOrigin = parseOrigin(referer);
+    if (!refererOrigin || !allowed.has(refererOrigin)) return false;
+  }
+
+  const site = req.headers['sec-fetch-site'];
+  if (site === 'cross-site') return false;
+  if (
+    !origin &&
+    referer === undefined &&
+    site &&
+    !['same-origin', 'none'].includes(site)
+  )
+    return false;
+  return true;
+}
+
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
@@ -47,7 +83,7 @@ app.use('/api/v1', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   if (
     !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
-    req.headers['sec-fetch-site'] === 'cross-site'
+    !hasAllowedWriteOrigin(req)
   )
     return next(new AppError('Cross-site requests are not allowed.', 403));
   return next();
