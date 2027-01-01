@@ -156,6 +156,7 @@ app.get('/api/v1/maintenance/purge', maintenanceController.purge);
 app.use('/api/v1/library', libraryRouter);
 app.use('/api/v1/ratings', ratingRouter);
 app.use('/api/v1/discussions', discussionRouter);
+app.use('/api/v1/community', require('./routes/communityRoutes'));
 
 // handling unhandled routes (middleware)
 app.use((req, res, next) => {

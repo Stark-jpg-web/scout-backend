@@ -37,7 +37,6 @@ const reviewSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Review content cannot be empty'],
       trim: true,
-      maxlength: [2000, 'A review must not exceed 2000 characters'],
     },
     containsSpoilers: {
       type: Boolean,
