@@ -103,6 +103,9 @@ function validateProfile(section, body) {
     result.expiresAt = result.expiresAt || null;
   }
   if (section === 'banner') {
+    if (body.artwork === 'scout-black-hole')
+      return { artwork: 'scout-black-hole', position: 50 };
+
     if (
       !media(body) ||
       !path(body.backdropPath) ||

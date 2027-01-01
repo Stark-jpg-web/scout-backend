@@ -64,6 +64,7 @@ const serialize = (doc, viewerId) => {
     mediaId: source.mediaId,
     mediaType: source.mediaType,
     mediaTitle: source.mediaTitle || '',
+    review: source.review,
     rating: deleted ? null : source.rating,
     content: deleted ? '' : source.content,
     containsSpoilers: deleted ? false : source.containsSpoilers,
@@ -101,11 +102,10 @@ const contentFields = (body) => {
     !body ||
     typeof body.content !== 'string' ||
     !body.content.trim() ||
-    body.content.trim().length > 2000 ||
     (body.containsSpoilers !== undefined &&
       typeof body.containsSpoilers !== 'boolean')
   )
-    throw new AppError('Write a comment between 1 and 2000 characters.', 400);
+    throw new AppError('Write a non-empty comment.', 400);
   return {
     content: body.content.trim(),
     containsSpoilers: body.containsSpoilers === true,
@@ -262,11 +262,45 @@ exports.reply = catchAsync(async (req, res) => {
     }))
   )
     throw new AppError('Discussion unavailable', 404);
-  const doc = await Reply.create({
-    ...fields,
-    review: req.params.id,
-    user: req.user.id,
-  });
+  const session = await mongoose.startSession();
+  let doc;
+  try {
+    await session.withTransaction(async () => {
+      const parent = await Review.findById(req.params.id)
+        .session(session)
+        .lean();
+      if (!parent || parent.deletedAt)
+        throw new AppError('Discussion unavailable', 404);
+      [doc] = await Reply.create(
+        [
+          {
+            ...fields,
+            review: req.params.id,
+            user: req.user.id,
+          },
+        ],
+        { session },
+      );
+      await require('../utils/notifications').notify({
+        recipient: parent.user?._id || parent.user,
+        actor: req.user.id,
+        key: 'reply:' + doc._id,
+        type: 'reply',
+        session,
+        url:
+          '/' +
+          parent.mediaType +
+          '/' +
+          parent.mediaId +
+          '?comment=' +
+          parent._id +
+          '&reply=' +
+          doc._id,
+      });
+    });
+  } finally {
+    await session.endSession();
+  }
   await doc.populate('user', authorFields);
   res.status(201).json({
     status: 'success',
@@ -291,12 +325,24 @@ exports.edit = catchAsync(async (req, res) => {
     data: { comment: serialize(result, req.user.id) },
   });
 });
-exports.remove = catchAsync(async (req, res) => {
+exports.remove = catchAsync(async (req, res, next) => {
   const { Model, doc } = await getDocument(req);
   const isModeration = String(doc.user?._id || doc.user) !== req.user.id;
   if (isModeration && !['admin', 'moderator', 'owner'].includes(req.user.role))
     throw new AppError('You can only remove your own comments.', 403);
   const reason = isModeration ? moderationReason(req.body?.reason) : undefined;
+  if (isModeration) {
+    const report = await require('../models/reportModel').findOne({
+      kind: req.params.kind,
+      target: doc._id,
+      status: 'pending',
+    });
+    if (report) {
+      req.params.id = String(report._id);
+      req.body = { ...req.body, decision: 'delete' };
+      return require('./communityController').resolve(req, res, next);
+    }
+  }
   await Model.findOneAndUpdate(
     { _id: doc._id, deletedAt: { $exists: false } },
     {
@@ -352,5 +398,20 @@ exports.react = catchAsync(async (req, res) => {
     [{ $set: changes }],
     { updatePipeline: true, timestamps: false },
   );
+  const parent = doc.review ? await Review.findById(doc.review).lean() : doc;
+  await require('../utils/notifications').notify({
+    recipient: doc.user?._id || doc.user,
+    actor: req.user.id,
+    key: 'reaction:' + req.params.kind + ':' + doc._id + ':' + req.user.id,
+    type: 'reaction',
+    url:
+      '/' +
+      parent.mediaType +
+      '/' +
+      parent.mediaId +
+      '?comment=' +
+      (doc.review || doc._id) +
+      (doc.review ? '&reply=' + doc._id : ''),
+  });
   res.status(200).json({ status: 'success' });
 });

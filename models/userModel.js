@@ -7,6 +7,7 @@ const { publicBadge } = require('../utils/badgeCatalog');
 
 const userSchema = new mongoose.Schema(
   {
+    reportedDeletionCount: { type: Number, default: 0, select: false },
     firstName: { type: String, trim: true, maxlength: 40 },
     lastName: { type: String, trim: true, maxlength: 40 },
     username: {
@@ -36,6 +37,7 @@ const userSchema = new mongoose.Schema(
       mediaType: { type: String, enum: ['movie', 'tv'] },
     },
     banner: {
+      artwork: { type: String, enum: ['scout-black-hole'] },
       mediaId: Number,
       mediaType: { type: String, enum: ['movie', 'tv'] },
       backdropPath: String,

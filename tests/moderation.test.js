@@ -10,6 +10,7 @@ const Reply = require('../models/replyModel');
 const { serialize } = require('../controllers/discussionController');
 
 test('moderation routes enforce permissions and keep reasons out of public comments', async (t) => {
+  t.mock.method(require('../models/reportModel'), 'findOne', async () => null);
   const adminId = '64a000000000000000000001';
   const memberId = '64a000000000000000000002';
   const targetId = '64a000000000000000000003';

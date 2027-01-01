@@ -9,7 +9,7 @@ const replySchema = new mongoose.Schema(
       index: true,
     },
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-    content: { type: String, required: true, trim: true, maxlength: 2000 },
+    content: { type: String, required: true, trim: true },
     containsSpoilers: { type: Boolean, default: false },
     deletedAt: Date,
     removedByModeration: Boolean,
