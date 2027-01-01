@@ -98,6 +98,13 @@ async function request(path, body, method = 'POST', token) {
 }
 async function main() {
   check(enabled, 'Pass --send-test-emails to run this live test.');
+  const campaign = await fetch(`${site}/api/v1/users/badges/early-bird`).then(
+    (response) => response.json(),
+  );
+  check(
+    campaign.data?.active === false,
+    'Live signup test stopped to preserve the active Founding 50 awards. Use npm run test:mongo while the campaign is active.',
+  );
   check(
     process.env.SMTP_HOST === 'smtp.gmail.com' &&
       process.env.SMTP_USER === 'scout.seven.app@gmail.com',

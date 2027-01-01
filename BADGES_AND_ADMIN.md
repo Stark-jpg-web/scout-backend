@@ -58,4 +58,15 @@ Gmail acceptance is distinct from receipt or inbox placement. Variants are for c
 - Frontend: `npm test`, `npm run lint`, `npm run build`. Manually check Profile → Badges, public author badges, Arabic RTL, keyboard dialogs and `/admin`.
 - Deployment: release backend first, verify health/ready and guest/private boundaries, then frontend, then initialize Founding 50. Monitor GitHub/Vercel deployment checks. Roll back frontend and backend together if needed; preserve MongoDB badge awards, session versions, deletion records and campaign counters.
 
+## Verified release results
+
+- Backend: 39 automated tests pass. Frontend: 78 tests pass. Both linters pass with no errors; backend console-statement warnings remain. The production frontend build passes.
+- Real MongoDB tests passed in an isolated disposable database: 50 unique limited editions under concurrent registration, no duplicate allocation, sequential per-category email rotation, badge equip permissions, owner/admin boundaries, role and account session revocation, recovery, password-reset concurrency/replay/expiry, rejected-mail token cleanup and idempotent purge.
+- Both Vercel production deployments completed. Backend health/readiness return 200. The frontend proxy reaches the backend, protected guest requests return 401, and direct navigation serves the profile/admin/login/signup/reset routes correctly.
+- A controlled production signup received its access and welcome emails. Its reset email arrived in Scout’s Gmail inbox. The production reset page opened, the password changed, the old password and session stopped working, the new password authenticated, and the token could not be reused. The temporary account was removed before campaign activation; test emails remain in the mailbox. This verifies that mailbox and test, not every recipient’s inbox placement.
+- Founding 50 was activated after testing with all 50 slots available. Existing members are excluded. The live-auth script now refuses to create a test account while the limited campaign is active.
+- The designated verified developer has the equipped Scout badge and the explicitly approved owner role. Its public profile omits email and role. Desktop and narrow mobile layouts, Arabic RTL, and the guest favorite-action signup modal were visually checked.
+- The authenticated daily Vercel retention job is configured. A live unauthorized request returned 401; an authorized check, after confirming zero eligible accounts, returned 200 with zero purged. The first scheduled run still needs normal operational monitoring.
+- Frontend CSP is report-only for evaluation against catalog images, fonts, embedded trailers and Vercel telemetry before enforcing it. Physical-device performance comparisons, external credential rotation and AI/RAG remain outside the verified release results.
+
 Never store secrets in this document, Git, screenshots or `VITE_*` settings.
