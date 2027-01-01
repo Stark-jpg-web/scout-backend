@@ -332,7 +332,20 @@ exports.publicProfile = catchAsync(async (req, res) => {
         activity,
         libraryFavorites,
         libraryWatchlist,
-        ratedMovies,
+        ratedMovies: ratedMovies.map((item) => ({
+          ...item,
+          comments: (publicReviews[0]?.recent || [])
+            .filter((review) =>
+              review.mediaId === item.mediaId &&
+              review.mediaType === item.mediaType
+            )
+            .map((review) => ({
+              content: review.content,
+              rating: review.rating,
+              createdAt: review.createdAt,
+              containsSpoilers: review.containsSpoilers,
+            })),
+        })),
         reviewCount: publicReviews[0]?.count[0]?.total || 0,
         reviews: publicReviews[0]?.recent || [],
       },
