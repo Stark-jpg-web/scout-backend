@@ -54,6 +54,16 @@ const userSchema = new mongoose.Schema(
         enum: ['public', 'friends', 'only_me'],
         default: 'public',
       },
+      favoritesPrivacy: {
+        type: String,
+        enum: ['public', 'friends', 'only_me'],
+        default: 'public',
+      },
+      watchlistPrivacy: {
+        type: String,
+        enum: ['public', 'friends', 'only_me'],
+        default: 'public',
+      },
     },
     // Legacy self-reported age retained for compatibility. New accounts use dateOfBirth.
     // Age is self-reported at registration, not a date of birth or age check.

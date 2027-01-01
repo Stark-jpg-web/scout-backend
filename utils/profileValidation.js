@@ -62,6 +62,12 @@ function validateProfile(section, body) {
     check('activityPrivacy', (v) =>
       ['public', 'friends', 'only_me'].includes(v),
     );
+    check('favoritesPrivacy', (v) =>
+      ['public', 'friends', 'only_me'].includes(v),
+    );
+    check('watchlistPrivacy', (v) =>
+      ['public', 'friends', 'only_me'].includes(v),
+    );
   }
   if (section === 'favorites') {
     check('favoriteMovies', (v) => ids(v, 4));

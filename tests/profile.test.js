@@ -14,11 +14,13 @@ const {
 
 test('public profile activity respects privacy without querying a private library', async (t) => {
   let activityPrivacy = 'friends';
+  let favoritesPrivacy = 'friends';
+  let watchlistPrivacy = 'friends';
   t.mock.method(User, 'findOne', () => ({
     select: () => ({
       lean: async () => ({
         username: 'reader',
-        preferences: { activityPrivacy },
+        preferences: { activityPrivacy, favoritesPrivacy, watchlistPrivacy },
       }),
     }),
   }));
@@ -52,10 +54,14 @@ test('public profile activity respects privacy without querying a private librar
     return (await response.json()).data.user;
   };
   assert.deepEqual((await fetchProfile()).activity, []);
-  activityPrivacy = 'private';
+  activityPrivacy = 'only_me';
+  favoritesPrivacy = 'only_me';
+  watchlistPrivacy = 'only_me';
   assert.deepEqual((await fetchProfile()).activity, []);
   assert.equal(findLibrary.mock.callCount(), 0);
   activityPrivacy = 'public';
+  favoritesPrivacy = 'friends';
+  watchlistPrivacy = 'friends';
   assert.equal((await fetchProfile()).activity[0].mediaId, 42);
 });
 
@@ -268,6 +274,8 @@ test('profile API enforces ownership, saves sections, reads real statistics and 
       watchlist: 0,
       rated: 1,
       activityPrivacy: 'public',
+      favoritesPrivacy: 'public',
+      watchlistPrivacy: 'public',
       activity: [],
       recent: [
         {

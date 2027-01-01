@@ -213,7 +213,7 @@ function buildActivity(items, limit = 20) {
 exports.stats = catchAsync(async (req, res) => {
   const [items, user] = await Promise.all([
     Library.find({ user: req.user.id }).sort({ updatedAt: -1 }).lean(),
-    User.findById(req.user.id).select('preferences.activityPrivacy'),
+    User.findById(req.user.id).select('preferences.activityPrivacy preferences.favoritesPrivacy preferences.watchlistPrivacy'),
   ]);
   const recent = items
     .filter((item) => item.userRating != null)
@@ -226,6 +226,8 @@ exports.stats = catchAsync(async (req, res) => {
       watchlist: items.filter((item) => item.isWatchlisted).length,
       rated: items.filter((item) => item.userRating != null).length,
       activityPrivacy: user?.preferences?.activityPrivacy || 'public',
+      favoritesPrivacy: user?.preferences?.favoritesPrivacy || 'public',
+      watchlistPrivacy: user?.preferences?.watchlistPrivacy || 'public',
       activity: buildActivity(items),
       recent,
     },
@@ -245,13 +247,15 @@ exports.publicProfile = catchAsync(async (req, res) => {
       };
   const user = await User.findOne(lookup)
     .select(
-      'firstName username name avatar.url bio status banner favoriteMovies favoriteShows favoriteGenres createdAt preferences.accentColor preferences.activityPrivacy badges equippedBadge role',
+      'firstName username name avatar.url bio status banner favoriteMovies favoriteShows favoriteGenres createdAt preferences.accentColor preferences.activityPrivacy preferences.favoritesPrivacy preferences.watchlistPrivacy badges equippedBadge role',
     )
     .lean();
   if (!user) throw new AppError('Profile unavailable', 404);
   if (user.status?.expiresAt && new Date(user.status.expiresAt) <= new Date())
     delete user.status;
   const activityPrivacy = user.preferences?.activityPrivacy || 'public';
+  const favoritesPrivacy = user.preferences?.favoritesPrivacy || 'public';
+  const watchlistPrivacy = user.preferences?.watchlistPrivacy || 'public';
   const publicReviews = user._id
     ? await Review.aggregate([
         {
@@ -283,17 +287,28 @@ exports.publicProfile = catchAsync(async (req, res) => {
         },
       ])
     : [];
-  // The public endpoint has no verified friendship context.
-  const activity =
-    activityPrivacy === 'public'
-      ? buildActivity(
-          await Library.find({ user: user._id })
-            .sort({ updatedAt: -1 })
-            .limit(36)
-            .lean(),
-          12,
-        )
+  // This endpoint has no verified friendship context. Public-only collections
+  // are exposed to guests; friends-only remains private until friendship support exists.
+  const canShowActivity = activityPrivacy === 'public';
+  const canShowFavorites = favoritesPrivacy === 'public';
+  const canShowWatchlist = watchlistPrivacy === 'public';
+  const library =
+    canShowActivity || canShowFavorites || canShowWatchlist
+      ? await Library.find({ user: user._id }).sort({ updatedAt: -1 }).limit(36).lean()
       : [];
+  const activity = canShowActivity ? buildActivity(library, 12) : [];
+  const libraryFavorites = canShowFavorites
+    ? library.filter((item) => item.isFavorite).slice(0, 20)
+    : [];
+  const libraryWatchlist = canShowWatchlist
+    ? library.filter((item) => item.isWatchlisted).slice(0, 20)
+    : [];
+  const ratedMovies = canShowActivity
+    ? library
+        .filter((item) => item.userRating != null && item.mediaType === 'movie')
+        .sort((a, b) => new Date(b.ratedAt || b.updatedAt || 0) - new Date(a.ratedAt || a.updatedAt || 0))
+        .slice(0, 20)
+    : [];
   res.json({
     status: 'success',
     data: {
@@ -312,7 +327,12 @@ exports.publicProfile = catchAsync(async (req, res) => {
         createdAt: user.createdAt,
         accentColor: user.preferences?.accentColor,
         activityPrivacy,
+        favoritesPrivacy,
+        watchlistPrivacy,
         activity,
+        libraryFavorites,
+        libraryWatchlist,
+        ratedMovies,
         reviewCount: publicReviews[0]?.count[0]?.total || 0,
         reviews: publicReviews[0]?.recent || [],
       },
