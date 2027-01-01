@@ -163,11 +163,17 @@ exports.list = catchAsync(async (req, res) => {
     ? Math.round(ratingStats[0].average * 10) / 10
     : 0;
   const ratingCount = ratingStats[0]?.count || 0;
+  const blocked = new Set(
+    (await require('../utils/socialAccess').blockedIds(req.viewerId)).map(
+      String,
+    ),
+  );
   res.json({
     status: 'success',
     data: {
       comments: selected.map((doc) => ({
         ...serialize(doc, req.viewerId),
+        blocked: blocked.has(String(doc.user?._id || doc.user)),
         replyCount: counts.get(String(doc._id)) || 0,
       })),
       hasMore: docs.length > pageSize,
@@ -230,6 +236,11 @@ exports.replies = catchAsync(async (req, res) => {
     !(await Review.exists({ _id: req.params.id, parentCommentId: null }))
   )
     throw new AppError('Discussion unavailable', 404);
+  const blocked = new Set(
+    (await require('../utils/socialAccess').blockedIds(req.viewerId)).map(
+      String,
+    ),
+  );
   const page = pageNumber(req.query.page);
   const docs = await Reply.find({
     review: req.params.id,
@@ -243,9 +254,10 @@ exports.replies = catchAsync(async (req, res) => {
   res.json({
     status: 'success',
     data: {
-      comments: docs
-        .slice(0, pageSize)
-        .map((doc) => serialize(doc, req.viewerId)),
+      comments: docs.slice(0, pageSize).map((doc) => ({
+        ...serialize(doc, req.viewerId),
+        blocked: blocked.has(String(doc.user?._id || doc.user)),
+      })),
       hasMore: docs.length > pageSize,
       page,
     },
@@ -269,6 +281,24 @@ exports.reply = catchAsync(async (req, res) => {
       const parent = await Review.findById(req.params.id)
         .session(session)
         .lean();
+      if (
+        parent &&
+        (await require('../models/blockModel')
+          .exists({
+            $or: [
+              {
+                blocker: req.user.id,
+                blocked: parent.user?._id || parent.user,
+              },
+              {
+                blocker: parent.user?._id || parent.user,
+                blocked: req.user.id,
+              },
+            ],
+          })
+          .session(session))
+      )
+        throw new AppError('Interaction unavailable', 403);
       if (!parent || parent.deletedAt)
         throw new AppError('Discussion unavailable', 404);
       [doc] = await Reply.create(
@@ -374,6 +404,15 @@ exports.react = catchAsync(async (req, res) => {
     throw new AppError('Choose a supported reaction.', 400);
   const { Model, doc } = await getDocument(req);
   if (doc.deletedAt) throw new AppError('Comment unavailable', 404);
+  if (
+    (
+      await require('../utils/socialAccess').relationship(
+        req.user.id,
+        doc.user?._id || doc.user,
+      )
+    ).blocked
+  )
+    throw new AppError('Interaction unavailable', 403);
   const userId = new mongoose.Types.ObjectId(req.user.id);
   const changes = Object.fromEntries(
     kinds.map((name) => {

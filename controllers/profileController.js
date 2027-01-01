@@ -213,7 +213,9 @@ function buildActivity(items, limit = 20) {
 exports.stats = catchAsync(async (req, res) => {
   const [items, user] = await Promise.all([
     Library.find({ user: req.user.id }).sort({ updatedAt: -1 }).lean(),
-    User.findById(req.user.id).select('preferences.activityPrivacy preferences.favoritesPrivacy preferences.watchlistPrivacy'),
+    User.findById(req.user.id).select(
+      'preferences.activityPrivacy preferences.favoritesPrivacy preferences.watchlistPrivacy',
+    ),
   ]);
   const recent = items
     .filter((item) => item.userRating != null)
@@ -235,6 +237,7 @@ exports.stats = catchAsync(async (req, res) => {
 });
 
 exports.publicProfile = catchAsync(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   if (
     !/^[a-z0-9_]{3,30}$/.test(req.params.username) &&
     !/^[a-f0-9]{24}$/i.test(req.params.username)
@@ -247,7 +250,7 @@ exports.publicProfile = catchAsync(async (req, res) => {
       };
   const user = await User.findOne(lookup)
     .select(
-      'firstName username name avatar.url bio status banner favoriteMovies favoriteShows favoriteGenres createdAt preferences.accentColor preferences.activityPrivacy preferences.favoritesPrivacy preferences.watchlistPrivacy badges equippedBadge role',
+      'firstName username name avatar.url bio status banner favoriteMovies favoriteShows favoriteGenres createdAt preferences.followersPrivacy preferences.followingPrivacy preferences.accentColor preferences.activityPrivacy preferences.favoritesPrivacy preferences.watchlistPrivacy badges equippedBadge role',
     )
     .lean();
   if (!user) throw new AppError('Profile unavailable', 404);
@@ -287,14 +290,20 @@ exports.publicProfile = catchAsync(async (req, res) => {
         },
       ])
     : [];
-  // This endpoint has no verified friendship context. Public-only collections
-  // are exposed to guests; friends-only remains private until friendship support exists.
-  const canShowActivity = activityPrivacy === 'public';
-  const canShowFavorites = favoritesPrivacy === 'public';
-  const canShowWatchlist = watchlistPrivacy === 'public';
+  const socialContext = await require('../utils/socialAccess').relationship(
+    req.viewerId,
+    user._id,
+  );
+  const canView = require('../utils/socialAccess').canView;
+  const canShowActivity = canView(activityPrivacy, socialContext);
+  const canShowFavorites = canView(favoritesPrivacy, socialContext);
+  const canShowWatchlist = canView(watchlistPrivacy, socialContext);
   const library =
     canShowActivity || canShowFavorites || canShowWatchlist
-      ? await Library.find({ user: user._id }).sort({ updatedAt: -1 }).limit(36).lean()
+      ? await Library.find({ user: user._id })
+          .sort({ updatedAt: -1 })
+          .limit(36)
+          .lean()
       : [];
   const activity = canShowActivity ? buildActivity(library, 12) : [];
   const libraryFavorites = canShowFavorites
@@ -306,7 +315,11 @@ exports.publicProfile = catchAsync(async (req, res) => {
   const ratedMovies = canShowActivity
     ? library
         .filter((item) => item.userRating != null && item.mediaType === 'movie')
-        .sort((a, b) => new Date(b.ratedAt || b.updatedAt || 0) - new Date(a.ratedAt || a.updatedAt || 0))
+        .sort(
+          (a, b) =>
+            new Date(b.ratedAt || b.updatedAt || 0) -
+            new Date(a.ratedAt || a.updatedAt || 0),
+        )
         .slice(0, 20)
     : [];
   res.json({
@@ -321,9 +334,9 @@ exports.publicProfile = catchAsync(async (req, res) => {
         bio: user.bio,
         status: user.status,
         banner: user.banner,
-        favoriteMovies: user.favoriteMovies,
-        favoriteShows: user.favoriteShows,
-        favoriteGenres: user.favoriteGenres,
+        favoriteMovies: canShowFavorites ? user.favoriteMovies : [],
+        favoriteShows: canShowFavorites ? user.favoriteShows : [],
+        favoriteGenres: canShowFavorites ? user.favoriteGenres : [],
         createdAt: user.createdAt,
         accentColor: user.preferences?.accentColor,
         activityPrivacy,
@@ -335,9 +348,10 @@ exports.publicProfile = catchAsync(async (req, res) => {
         ratedMovies: ratedMovies.map((item) => ({
           ...item,
           comments: (publicReviews[0]?.recent || [])
-            .filter((review) =>
-              review.mediaId === item.mediaId &&
-              review.mediaType === item.mediaType
+            .filter(
+              (review) =>
+                review.mediaId === item.mediaId &&
+                review.mediaType === item.mediaType,
             )
             .map((review) => ({
               content: review.content,
@@ -346,8 +360,10 @@ exports.publicProfile = catchAsync(async (req, res) => {
               containsSpoilers: review.containsSpoilers,
             })),
         })),
-        reviewCount: publicReviews[0]?.count[0]?.total || 0,
-        reviews: publicReviews[0]?.recent || [],
+        reviewCount: canShowActivity
+          ? publicReviews[0]?.count[0]?.total || 0
+          : 0,
+        reviews: canShowActivity ? publicReviews[0]?.recent || [] : [],
       },
     },
   });
