@@ -1,6 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
+const Audit = require('../models/adminAuditModel');
 const app = require('../app');
 const User = require('../models/userModel');
 const Review = require('../models/reviewModel');
@@ -31,18 +33,26 @@ test('moderation routes enforce permissions and keep reasons out of public comme
     if (id === adminId) return admin;
     return { id, role: 'user', changedPasswordAfter: () => false };
   });
+  t.mock.method(mongoose, 'startSession', async () => ({
+    withTransaction: async (fn) => fn(),
+    endSession: async () => {},
+  }));
+  t.mock.method(Audit, 'create', async () => []);
   t.mock.method(User, 'findOne', (filter) => ({
+    session() {
+      return this;
+    },
     select: async () => {
-      if (filter._id === adminId && filter.role === 'admin') return admin;
+      if (filter._id === adminId) return admin;
       assert.deepEqual(filter.role, { $in: ['user', null] });
-      return filter._id === targetId ? { username: 'reader' } : null;
+      return filter._id === targetId
+        ? { _id: targetId, username: 'reader' }
+        : null;
     },
   }));
-  const accountWrite = t.mock.method(
-    User,
-    'findOneAndUpdate',
-    async () => ({}),
-  );
+  const accountWrite = t.mock.method(User, 'updateOne', async () => ({
+    matchedCount: 1,
+  }));
   const review = { _id: contentId, user: targetId, content: 'Example' };
   const readReview = t.mock.method(Review, 'findById', async () => review);
   const readReply = t.mock.method(Reply, 'findById', async () => review);

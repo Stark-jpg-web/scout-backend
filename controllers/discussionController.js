@@ -4,6 +4,8 @@ const Review = require('../models/reviewModel');
 const Reply = require('../models/replyModel');
 const Library = require('../models/libraryModel');
 const User = require('../models/userModel');
+const { publicBadge } = require('../utils/badgeCatalog');
+const Audit = require('../models/adminAuditModel');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
 const moderationReason = require('../utils/moderationReason');
@@ -14,7 +16,8 @@ const {
 } = require('./libraryController');
 
 const kinds = ['like', 'love', 'funny', 'surprised', 'dislike'];
-const authorFields = 'firstName username name avatar.url';
+const authorFields =
+  'firstName username name avatar.url badges equippedBadge role';
 const validId = (id) => typeof id === 'string' && /^[a-f\d]{24}$/i.test(id);
 const pageNumber = (value) =>
   Math.max(
@@ -32,7 +35,7 @@ exports.optionalViewer = async (req, res, next) => {
     });
     if (payload.purpose === 'session' && validId(payload.id)) {
       const viewer = await User.findById(payload.id).select(
-        '+active changedPasswordAt',
+        '+active +sessionVersion changedPasswordAt',
       );
       const changedAt = viewer?.changedPasswordAt
         ? Math.floor(new Date(viewer.changedPasswordAt).getTime() / 1000)
@@ -40,6 +43,7 @@ exports.optionalViewer = async (req, res, next) => {
       if (
         viewer &&
         viewer.active !== false &&
+        (payload.sessionVersion || 0) === (viewer.sessionVersion || 0) &&
         (!changedAt || payload.iat >= changedAt)
       )
         req.viewerId = payload.id;
@@ -72,6 +76,7 @@ const serialize = (doc, viewerId) => {
         ? null
         : {
             _id: author._id,
+            badge: publicBadge(author),
             firstName: author.firstName,
             username: author.username || author.name,
             avatar: { url: author.avatar?.url },
@@ -266,7 +271,7 @@ exports.edit = catchAsync(async (req, res) => {
 exports.remove = catchAsync(async (req, res) => {
   const { Model, doc } = await getDocument(req);
   const isModeration = String(doc.user?._id || doc.user) !== req.user.id;
-  if (isModeration && !['admin', 'moderator'].includes(req.user.role))
+  if (isModeration && !['admin', 'moderator', 'owner'].includes(req.user.role))
     throw new AppError('You can only remove your own comments.', 403);
   const reason = isModeration ? moderationReason(req.body?.reason) : undefined;
   await Model.findOneAndUpdate(
@@ -284,6 +289,14 @@ exports.remove = catchAsync(async (req, res) => {
     },
     { new: true },
   );
+  if (isModeration && mongoose.connection.readyState === 1)
+    await Audit.create({
+      administrator: req.user.id,
+      targetUser: doc.user?._id || doc.user,
+      targetContent: doc._id,
+      action: `content.${req.params.kind}.removed`,
+      reason,
+    });
   res.status(204).send();
 });
 exports.react = catchAsync(async (req, res) => {

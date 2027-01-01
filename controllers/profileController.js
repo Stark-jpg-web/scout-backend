@@ -4,10 +4,12 @@ const sharp = require('sharp');
 const avatarStorage = require('../utils/avatarStorage');
 const User = require('../models/userModel');
 const Library = require('../models/libraryModel');
+const Review = require('../models/reviewModel');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
 const { validateProfile } = require('../utils/profileValidation');
 const { sharedStore } = require('../middlewares/mongoRateLimitStore');
+const { publicBadge } = require('../utils/badgeCatalog');
 
 exports.writeLimiter = rateLimit({
   ...sharedStore('profile-write'),
@@ -243,18 +245,52 @@ exports.publicProfile = catchAsync(async (req, res) => {
       };
   const user = await User.findOne(lookup)
     .select(
-      'firstName username name avatar.url bio status banner favoriteMovies favoriteShows favoriteGenres createdAt preferences.accentColor preferences.activityPrivacy',
+      'firstName username name avatar.url bio status banner favoriteMovies favoriteShows favoriteGenres createdAt preferences.accentColor preferences.activityPrivacy badges equippedBadge role',
     )
     .lean();
   if (!user) throw new AppError('Profile unavailable', 404);
   if (user.status?.expiresAt && new Date(user.status.expiresAt) <= new Date())
     delete user.status;
   const activityPrivacy = user.preferences?.activityPrivacy || 'public';
+  const publicReviews = user._id
+    ? await Review.aggregate([
+        {
+          $match: {
+            user: user._id,
+            parentCommentId: null,
+            deletedAt: { $exists: false },
+          },
+        },
+        {
+          $facet: {
+            count: [{ $count: 'total' }],
+            recent: [
+              { $sort: { createdAt: -1 } },
+              { $limit: 6 },
+              {
+                $project: {
+                  mediaId: 1,
+                  mediaType: 1,
+                  mediaTitle: 1,
+                  rating: 1,
+                  content: 1,
+                  containsSpoilers: 1,
+                  createdAt: 1,
+                },
+              },
+            ],
+          },
+        },
+      ])
+    : [];
   // The public endpoint has no verified friendship context.
   const activity =
     activityPrivacy === 'public'
       ? buildActivity(
-          await Library.find({ user: user._id }).sort({ updatedAt: -1 }).lean(),
+          await Library.find({ user: user._id })
+            .sort({ updatedAt: -1 })
+            .limit(36)
+            .lean(),
           12,
         )
       : [];
@@ -263,6 +299,7 @@ exports.publicProfile = catchAsync(async (req, res) => {
     data: {
       user: {
         _id: user._id,
+        badge: publicBadge(user),
         firstName: user.firstName,
         username: user.username || user.name,
         avatar: { url: user.avatar?.url },
@@ -276,6 +313,8 @@ exports.publicProfile = catchAsync(async (req, res) => {
         accentColor: user.preferences?.accentColor,
         activityPrivacy,
         activity,
+        reviewCount: publicReviews[0]?.count[0]?.total || 0,
+        reviews: publicReviews[0]?.recent || [],
       },
     },
   });

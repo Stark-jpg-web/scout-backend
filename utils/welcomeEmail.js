@@ -44,7 +44,7 @@ module.exports = (user) => {
     },
   ];
   const note =
-    'Your watchlist, favorites, ratings and notes currently stay in the browser where you save them. Use the same browser to return to your collection. Clearing browser data can remove these saved items.';
+    'Your watchlist, favorites, ratings and notes are saved securely to your Scout account. Sign in on another device to access your collection.';
 
   return {
     email: user.email,

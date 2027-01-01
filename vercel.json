@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [{ "path": "/api/v1/maintenance/purge", "schedule": "0 3 * * *" }],
   "functions": {
     "app.js": { "maxDuration": 60 }
   }

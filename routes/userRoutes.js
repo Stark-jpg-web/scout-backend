@@ -8,6 +8,8 @@ const userController = require('../controllers/userController');
 const accountAccessController = require('../controllers/accountAccessController');
 
 const profile = require('../controllers/profileController');
+const badges = require('../controllers/badgeController');
+const admin = require('../controllers/adminController');
 
 const router = express.Router();
 
@@ -28,6 +30,42 @@ router.post(
 );
 
 router.get('/profile/:username', profile.publicProfile);
+router.get('/badges/early-bird', badges.availability);
+router.get('/me/badges', authController.protect, badges.mine);
+router.patch(
+  '/me/badge',
+  authController.protect,
+  profile.writeLimiter,
+  badges.equip,
+);
+router.get(
+  '/admin/accounts',
+  authController.protect,
+  authController.restrictTo('admin', 'owner'),
+  profile.writeLimiter,
+  admin.list,
+);
+router.get(
+  '/admin/accounts/:id',
+  authController.protect,
+  authController.restrictTo('admin', 'owner'),
+  profile.writeLimiter,
+  admin.detail,
+);
+router.post(
+  '/admin/accounts/:id/restore',
+  authController.protect,
+  authController.restrictTo('admin', 'owner'),
+  authLimiter,
+  admin.restore,
+);
+router.patch(
+  '/admin/accounts/:id/role',
+  authController.protect,
+  authController.restrictTo('owner'),
+  authLimiter,
+  admin.role,
+);
 router.post('/login', authLimiter, authController.login);
 router.post('/signup', authLimiter, authController.signUp);
 router.post(
@@ -45,7 +83,7 @@ router
   .route('/')
   .get(
     authController.protect,
-    authController.restrictTo('admin'),
+    authController.restrictTo('admin', 'owner'),
     userController.getAllUsers,
   );
 
@@ -98,7 +136,7 @@ router.delete('/deleteMe', authController.protect, userController.deleteMe);
 router.get(
   '/:id/deletion-eligibility',
   authController.protect,
-  authController.restrictTo('admin'),
+  authController.restrictTo('admin', 'owner'),
   userController.deletionEligibility,
 );
 router
@@ -110,9 +148,9 @@ router
   )
   .delete(
     authController.protect,
-    authController.restrictTo('admin'),
+    authController.restrictTo('admin', 'owner'),
     authLimiter,
-    userController.deleteUser,
+    admin.remove,
   )
   .patch(
     authController.protect,

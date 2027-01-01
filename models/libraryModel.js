@@ -91,6 +91,7 @@ const librarySchema = new mongoose.Schema(
 // mediaType is part of the key because TMDB movie 550 and TV 550 are distinct.
 librarySchema.index({ user: 1, mediaId: 1, mediaType: 1 }, { unique: true });
 librarySchema.index({ user: 1, addedAt: -1 });
+librarySchema.index({ user: 1, updatedAt: -1 });
 librarySchema.index({ user: 1, isFavorite: 1, addedAt: -1 });
 librarySchema.index({ user: 1, isWatchlisted: 1, addedAt: -1 });
 librarySchema.index({ user: 1, userRating: 1 });

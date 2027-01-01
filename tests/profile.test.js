@@ -24,6 +24,10 @@ test('public profile activity respects privacy without querying a private librar
   }));
   const findLibrary = t.mock.method(Library, 'find', () => ({
     sort: () => ({
+      limit(value) {
+        assert.equal(value, 36);
+        return this;
+      },
       lean: async () => [
         {
           mediaId: 42,

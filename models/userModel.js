@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const validator = require('validator');
 const { validBirthDate } = require('../utils/profileValidation');
+const { publicBadge } = require('../utils/badgeCatalog');
 
 const userSchema = new mongoose.Schema(
   {
@@ -118,9 +119,19 @@ const userSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['user', 'moderator', 'admin'],
+      enum: ['user', 'moderator', 'admin', 'owner'],
       default: 'user',
     },
+    badges: [
+      {
+        _id: false,
+        key: String,
+        awardedAt: { type: Date, default: Date.now },
+        editionNumber: Number,
+      },
+    ],
+    equippedBadge: { type: String, default: null },
+    sessionVersion: { type: Number, default: 0, select: false },
     active: {
       type: Boolean,
       default: true,
@@ -137,12 +148,16 @@ const userSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+    optimisticConcurrency: true,
     toJSON: {
       transform(doc, ret) {
         delete ret.password;
         delete ret.passwordConfirm;
         delete ret.passwordResetToken;
         delete ret.passwordResetExpiry;
+        delete ret.sessionVersion;
+        delete ret.accountRemoval;
+        ret.badge = publicBadge(ret);
         if (ret.avatar) delete ret.avatar.storageKey;
         if (
           ret.status?.expiresAt &&
@@ -180,7 +195,8 @@ userSchema.pre('save', async function () {
 // $ne: false also matches existing documents created before `active` existed.
 // Mongoose 9 / Kareem removed callback-style `next`: hooks are plain async functions.
 userSchema.pre(/^find/, async function () {
-  this.find({ active: { $ne: false } });
+  if (!this.getOptions().includeInactive)
+    this.where({ active: { $ne: false } });
 });
 
 userSchema.methods.correctPassword = async function (
@@ -215,11 +231,6 @@ userSchema.methods.createPasswordResetToken = function () {
 
   // Token expires after 10 minutes (Date.now() is in milliseconds)
   this.passwordResetExpiry = new Date(Date.now() + 10 * 60 * 1000);
-
-  if (process.env.LOG_RESET_TOKEN === 'true') {
-    console.log('Raw reset token:', resetToken);
-    console.log('Hashed reset token in DB:', this.passwordResetToken);
-  }
 
   return resetToken;
 };

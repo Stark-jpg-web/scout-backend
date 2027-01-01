@@ -3,6 +3,8 @@ const { promisify } = require('util');
 const jwt = require('jsonwebtoken');
 const validator = require('validator');
 const bcrypt = require('bcryptjs');
+const mongoose = require('mongoose');
+const { awardEarlyBird } = require('../utils/badgeAwards');
 const { validBirthDate } = require('../utils/profileValidation');
 const User = require('../models/userModel');
 const AppError = require('../utils/appError');
@@ -26,14 +28,14 @@ function legacyPasswordMatches(candidate, stored) {
   );
 }
 
-const signToken = (id) =>
-  jwt.sign({ id, purpose: 'session' }, process.env.JWT_SECRET, {
+const signToken = (id, sessionVersion = 0) =>
+  jwt.sign({ id, purpose: 'session', sessionVersion }, process.env.JWT_SECRET, {
     expiresIn: process.env.JWT_EXPIRY || '7d',
   });
 
 const createJWTToken = (user, statusCode, req, res) => {
   const cookieDays = Number(process.env.JWT_COOKIE_EXPIRES_IN) || 5;
-  const token = signToken(user._id);
+  const token = signToken(user._id, user.sessionVersion || 0);
   res.cookie('jwt', token, {
     expires: new Date(Date.now() + cookieDays * 24 * 60 * 60 * 1000),
     httpOnly: true,
@@ -102,12 +104,25 @@ exports.signUp = catchAsync(async (req, res, next) => {
     email: proof.email,
     password: req.body.password,
     passwordConfirm: req.body.passwordConfirm,
+    preferences: { language: req.body.language === 'ar' ? 'ar' : 'en' },
   });
   // Account creation succeeds even if the optional welcome email fails.
+  if (mongoose.connection.readyState === 1) {
+    try {
+      await awardEarlyBird(newUser.id);
+      const updated = await User.findById(newUser.id);
+      newUser.badges = updated.badges;
+      newUser.equippedBadge = updated.equippedBadge;
+    } catch {
+      // The badge collection safely retries an incomplete award later.
+      console.warn('Signup badge allocation deferred.');
+    }
+  }
   try {
     await sendWelcomeEmail({
       email: newUser.email,
       name: newUser.firstName || newUser.name,
+      preferences: newUser.preferences,
     });
   } catch (err) {
     console.warn('Welcome email delivery failed.');
@@ -126,7 +141,9 @@ exports.login = catchAsync(async (req, res, next) => {
     return next(new AppError('Please provide email and password', 400));
   }
   //checking if the user exists in the db and pass is correct
-  const user = await User.findOne({ email }).select('+password');
+  const user = await User.findOne({ email }).select(
+    '+password +sessionVersion',
+  );
   const storedPassword = user?.password;
   const hasBcryptHash =
     typeof storedPassword === 'string' &&
@@ -189,12 +206,14 @@ exports.protect = catchAsync(async (req, res, next) => {
   }
 
   //verify if user exists
-  const freshUser = await User.findById(decoded.id);
+  const freshUser = await User.findById(decoded.id, '+sessionVersion');
 
   if (!freshUser) {
     next(new AppError('This user connected to this token does not exist', 401));
     return;
   }
+  if ((decoded.sessionVersion || 0) !== (freshUser.sessionVersion || 0))
+    return next(new AppError('Please sign in again.', 401));
 
   //verify if pass has changed
   if (freshUser.changedPasswordAfter(decoded.iat)) {
@@ -223,7 +242,10 @@ exports.restrictTo =
 
 // A user may only read/modify their own account; admins may act on any account.
 exports.restrictToOwnerOrAdmin = (req, res, next) => {
-  if (req.user.role === 'admin' || req.user.id === req.params.id) {
+  if (
+    ['admin', 'owner'].includes(req.user.role) ||
+    req.user.id === req.params.id
+  ) {
     return next();
   }
   return next(
@@ -247,13 +269,24 @@ exports.forgotPassword = catchAsync(async (req, res, next) => {
   );
 
   if (user) {
-    // The model hashes the raw token and only logs it when LOG_RESET_TOKEN=true.
+    if (user.passwordResetToken && user.passwordResetExpiry > new Date())
+      return res
+        .status(200)
+        .json({ status: 'success', message: GENERIC_RESET_MESSAGE });
+    // Persist only the token hash; never log mailbox credentials.
     const resetToken = user.createPasswordResetToken();
-    await user.save({ validateBeforeSave: false });
+    try {
+      await user.save({ validateBeforeSave: false });
+    } catch (error) {
+      if (error.name !== 'VersionError') throw error;
+      return res
+        .status(200)
+        .json({ status: 'success', message: GENERIC_RESET_MESSAGE });
+    }
 
     const resetURLBase =
       process.env.CLIENT_RESET_URL ||
-      `${req.protocol}://${req.get('host')}/api/v1/users/resetPassword`;
+      `${(process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '')}/reset-password`;
     const resetURL = `${resetURLBase}/${resetToken}`;
 
     try {
@@ -305,7 +338,7 @@ exports.resetPassword = catchAsync(async (req, res, next) => {
   const user = await User.findOne({
     passwordResetToken: hashedToken,
     passwordResetExpiry: { $gt: Date.now() },
-  }).select('+passwordResetToken +passwordResetExpiry');
+  }).select('+passwordResetToken +passwordResetExpiry +sessionVersion');
 
   //check if user exists
   if (!user) {
@@ -317,6 +350,7 @@ exports.resetPassword = catchAsync(async (req, res, next) => {
   user.passwordConfirm = req.body.passwordConfirm;
   user.passwordResetExpiry = undefined;
   user.passwordResetToken = undefined;
+  user.sessionVersion = (user.sessionVersion || 0) + 1;
 
   await user.save();
   //log user in (send new jwt token to client)
@@ -324,7 +358,9 @@ exports.resetPassword = catchAsync(async (req, res, next) => {
 });
 
 exports.updateMyPassword = catchAsync(async (req, res, next) => {
-  const user = await User.findById(req.user.id).select('+password');
+  const user = await User.findById(req.user.id).select(
+    '+password +sessionVersion',
+  );
 
   if (
     !user ||
@@ -335,6 +371,7 @@ exports.updateMyPassword = catchAsync(async (req, res, next) => {
   }
   user.password = req.body.password;
   user.passwordConfirm = req.body.passwordConfirm;
+  user.sessionVersion = (user.sessionVersion || 0) + 1;
   await user.save();
   createJWTToken(user, 200, req, res);
 });

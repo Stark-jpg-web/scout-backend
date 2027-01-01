@@ -5,7 +5,7 @@ const mediaController = require('../controllers/mediaController');
 const router = express.Router();
 const writeGuard = [
   authController.protect,
-  authController.restrictTo('admin', 'moderator'),
+  authController.restrictTo('admin', 'moderator', 'owner'),
 ];
 
 router.route('/top-5-media').get(mediaController.getTopFive);

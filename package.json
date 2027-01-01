@@ -15,7 +15,11 @@
     "lint:fix": "node ./node_modules/eslint/bin/eslint.js . --fix",
     "format": "node ./node_modules/prettier/bin/prettier.cjs --write .",
     "debug": "ndb server.js",
-    "avatars:migrate": "node scripts/migrate-avatars.js"
+    "avatars:migrate": "node scripts/migrate-avatars.js",
+    "badges:setup": "node scripts/setup-badges.js",
+    "accounts:purge": "node scripts/purge-accounts.js",
+    "test:mongo": "node tests/mongo-release.js",
+    "test:live-auth": "node scripts/verify-live-auth.js --send-test-emails"
   },
   "devDependencies": {
     "cross-env": "^10.1.0",

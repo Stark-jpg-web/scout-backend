@@ -85,6 +85,7 @@ reviewSchema.index({
   parentCommentId: 1,
   createdAt: -1,
 });
+reviewSchema.index({ user: 1, createdAt: -1 });
 
 // Virtual populate for nested replies in threaded discussions
 reviewSchema.virtual('replies', {
@@ -97,7 +98,7 @@ reviewSchema.virtual('replies', {
 reviewSchema.pre(['find', 'findOne'], function () {
   this.populate({
     path: 'user',
-    select: 'name firstName username avatar.url',
+    select: 'name firstName username avatar.url badges equippedBadge role',
   });
 });
 

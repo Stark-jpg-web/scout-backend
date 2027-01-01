@@ -13,6 +13,7 @@ const sanitizeRequest = require('./middlewares/sanitize');
 const mediaRouter = require('./routes/mediaRoutes');
 const discussionRouter = require('./routes/discussionRoutes');
 const userRouter = require('./routes/userRoutes');
+const maintenanceController = require('./controllers/maintenanceController');
 const { libraryRouter, ratingRouter } = require('./routes/libraryRoutes');
 
 const app = express();
@@ -149,6 +150,7 @@ app.use('/api/v1/movies', mediaRouter);
 
 // User router
 app.use('/api/v1/users', userRouter);
+app.get('/api/v1/maintenance/purge', maintenanceController.purge);
 
 // Personal library and ratings routers
 app.use('/api/v1/library', libraryRouter);

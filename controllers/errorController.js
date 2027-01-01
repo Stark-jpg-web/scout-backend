@@ -49,6 +49,8 @@ const translateError = (err) => {
   if (err.name === 'CastError') error = handleCastErrorDB(error);
   if (err.name === 'ValidationError') error = handleValidationErrorDB(error);
   if (err.code === 11000) error = handleDuplicateFieldsDB(error);
+  if (err.name === 'VersionError')
+    error = new AppError('This account changed. Please try again.', 409);
   if (JWT_ERROR_MESSAGES[err.name]) error = handleJWTError(error);
 
   return error;

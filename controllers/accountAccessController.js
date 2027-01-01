@@ -23,7 +23,11 @@ exports.requestAccess = catchAsync(async (req, res, next) => {
     expiresAt: new Date(Date.now() + 15 * 60 * 1000),
   });
   try {
-    await sendAccountAccessEmail(email, token);
+    await sendAccountAccessEmail(
+      email,
+      token,
+      req.body.language === 'ar' ? 'ar' : 'en',
+    );
   } catch (err) {
     await AccountAccess.deleteOne({ _id: challenge._id });
     const providerResponse = String(err.response || err.message || '');
