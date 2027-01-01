@@ -21,9 +21,12 @@ exports.availability = catchAsync(async (req, res) => {
 });
 
 exports.mine = catchAsync(async (req, res) => {
+  const before = await User.findById(req.user.id).select('badges equippedBadge role').lean();
   await awardEarlyBird(req.user.id);
   await refreshAchievements(req.user.id);
   const user = await User.findById(req.user.id).lean();
+  const beforeKeys = new Set((before?.badges || []).map((badge) => badge.key));
+  const newlyEarned = (user?.badges || []).filter((badge) => !beforeKeys.has(badge.key));
   res.json({
     status: 'success',
     data: {
@@ -41,6 +44,7 @@ exports.mine = catchAsync(async (req, res) => {
           : []),
       ],
       equipped: publicBadge(user),
+      newlyEarned,
     },
   });
 });
