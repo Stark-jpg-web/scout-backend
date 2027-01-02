@@ -1,6 +1,8 @@
 /* eslint-disable no-restricted-syntax, no-await-in-loop -- Bound batches serialize external cleanup and make retries safe. */
 const crypto = require('crypto');
 const CustomList = require('../models/customListModel');
+const CustomListRating = require('../models/customListRatingModel');
+const CustomListComment = require('../models/customListCommentModel');
 const Report = require('../models/reportModel');
 const Message = require('../models/messageModel');
 const RealtimeOutbox = require('../models/realtimeOutboxModel');
@@ -31,9 +33,18 @@ module.exports = async () => {
     const titles = await Review.collection.distinct('mediaId', {
       user: user._id,
     });
+    const ownedListIds = await CustomList.distinct('_id', { owner: user._id });
     await Promise.all([
       Library.deleteMany({ user: user._id }),
       CustomList.deleteMany({ owner: user._id }),
+      CustomListRating.deleteMany({
+        $or: [{ user: user._id }, { list: { $in: ownedListIds } }],
+      }),
+      CustomListComment.deleteMany({ list: { $in: ownedListIds } }),
+      CustomListComment.updateMany(
+        { user: user._id },
+        { $set: { content: '[removed]', deletedAt: new Date() } },
+      ),
       Report.updateMany(
         { kind: 'messages', author: user._id },
         { $unset: { reportedBody: 1 } },

@@ -4,6 +4,9 @@ const mongoose = require('mongoose');
 const policy = require('../utils/listPolicy');
 const { validateProfile } = require('../utils/profileValidation');
 const List = require('../models/customListModel');
+const ListRating = require('../models/customListRatingModel');
+const ListComment = require('../models/customListCommentModel');
+const Report = require('../models/reportModel');
 const social = require('../utils/socialAccess');
 const controller = require('../controllers/listController');
 const User = require('../models/userModel');
@@ -58,6 +61,8 @@ test('daily rotation is stable, excludes recent lists and uses unique creators',
   );
 });
 test('direct list links respect current visibility and block checks', async (t) => {
+  t.mock.method(ListRating, 'aggregate', async () => []);
+  t.mock.method(ListRating, 'find', () => ({ lean: async () => [] }));
   const row = {
     _id: '64a000000000000000000001',
     owner: { _id: '64a000000000000000000002' },
@@ -122,4 +127,67 @@ test('list cap is checked after taking the account transaction lock', async (t) 
   );
   assert.deepEqual(events, ['lock', 'count']);
   assert.equal(create.mock.callCount(), 0);
+});
+test('list ratings are unique per member and bounded to the media scale', () => {
+  const indexes = ListRating.schema.indexes();
+  assert.ok(
+    indexes.some(
+      ([fields, options]) =>
+        fields.list === 1 && fields.user === 1 && options.unique,
+    ),
+  );
+  assert.equal(
+    new ListRating({
+      list: '64a000000000000000000001',
+      user: '64a000000000000000000002',
+      rating: 10,
+    }).validateSync(),
+    undefined,
+  );
+  assert.ok(
+    new ListRating({
+      list: '64a000000000000000000001',
+      user: '64a000000000000000000002',
+      rating: 11,
+    }).validateSync(),
+  );
+});
+test('list ratings cannot be submitted by the creator', async (t) => {
+  const listId = '64a000000000000000000001';
+  const ownerId = '64a000000000000000000002';
+  t.mock.method(List, 'findById', () => ({
+    populate() {
+      return this;
+    },
+    lean: async () => ({
+      _id: listId,
+      owner: { _id: ownerId },
+      audience: 'public',
+      entries: [],
+    }),
+  }));
+  t.mock.method(social, 'relationship', async () => ({ self: true }));
+  const save = t.mock.method(ListRating, 'findOneAndUpdate', async () => {
+    throw Error('creator rating must be rejected before persistence');
+  });
+  await assert.rejects(
+    invoke(controller.rate, {
+      params: { id: listId },
+      body: { rating: 8 },
+      user: { id: ownerId },
+    }),
+    /own list/,
+  );
+  assert.equal(save.mock.callCount(), 0);
+});
+test('list comment reports are accepted by the report schema', () => {
+  const report = new Report({
+    kind: 'list_comments',
+    target: '64a000000000000000000001',
+    author: '64a000000000000000000002',
+    reporter: '64a000000000000000000003',
+    reason: 'spam',
+  });
+  assert.equal(report.validateSync(), undefined);
+  assert.ok(ListComment.schema.indexes().some(([fields]) => fields.list === 1));
 });

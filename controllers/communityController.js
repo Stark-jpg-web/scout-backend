@@ -4,6 +4,8 @@ const Report = require('../models/reportModel');
 const Notification = require('../models/notificationModel');
 const Review = require('../models/reviewModel');
 const Reply = require('../models/replyModel');
+const ListComment = require('../models/customListCommentModel');
+const listController = require('./listController');
 const User = require('../models/userModel');
 const Message = require('../models/messageModel');
 const Conversation = require('../models/conversationModel');
@@ -18,6 +20,7 @@ const valid = (id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id);
 const models = {
   reviews: Review,
   replies: Reply,
+  list_comments: ListComment,
   users: User,
   messages: Message,
 };
@@ -33,6 +36,14 @@ const REPORT_CATEGORIES = {
     'other',
   ],
   replies: [
+    'spoilers',
+    'harassment',
+    'hate_speech',
+    'spam',
+    'off_topic',
+    'other',
+  ],
+  list_comments: [
     'spoilers',
     'harassment',
     'hate_speech',
@@ -81,8 +92,10 @@ exports.report = catchAsync(async (req, res) => {
     }))
   )
     throw new AppError('Message unavailable', 404);
-  const author =
-    kind === 'users' ? doc._id : doc.user?._id || doc.user || doc.sender;
+  if (kind === 'list_comments')
+    await listController.readList(doc.list, req.user.id);
+  const { user, sender } = doc;
+  const author = kind === 'users' ? doc._id : user?._id || user || sender;
   if (String(author) === req.user.id)
     throw new AppError(
       kind === 'users'
@@ -139,9 +152,9 @@ exports.report = catchAsync(async (req, res) => {
     .select('_id')
     .lean();
   await Promise.all(
-    staff.map((user) =>
+    staff.map((staffMember) =>
       notify({
-        recipient: user._id,
+        recipient: staffMember._id,
         actor: req.user.id,
         key: `report:${record._id}`,
         type: 'report',

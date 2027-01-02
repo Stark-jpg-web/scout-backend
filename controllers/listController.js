@@ -1,5 +1,7 @@
 const mongoose = require('mongoose');
 const List = require('../models/customListModel');
+const ListRating = require('../models/customListRatingModel');
+const ListComment = require('../models/customListCommentModel');
 const Spotlight = require('../models/listSpotlightModel');
 const User = require('../models/userModel');
 const Follow = require('../models/followModel');
@@ -34,6 +36,45 @@ async function readList(id, viewer, ownerOnly = false) {
     throw new AppError('List unavailable.', 404);
   return row;
 }
+exports.readList = readList;
+async function ratingSummary(listIds, viewer) {
+  if (!listIds.length) return new Map();
+  const [averages, mine] = await Promise.all([
+    ListRating.aggregate([
+      {
+        $match: {
+          list: { $in: listIds.map((id) => new mongoose.Types.ObjectId(id)) },
+        },
+      },
+      {
+        $group: {
+          _id: '$list',
+          count: { $sum: 1 },
+          average: { $avg: '$rating' },
+        },
+      },
+    ]),
+    viewer
+      ? ListRating.find({ list: { $in: listIds }, user: viewer }).lean()
+      : [],
+  ]);
+  const result = new Map();
+  averages.forEach((item) =>
+    result.set(String(item._id), {
+      average: Math.round(item.average * 10) / 10,
+      count: item.count,
+    }),
+  );
+  mine.forEach((item) => {
+    const key = String(item.list);
+    result.set(key, {
+      ...(result.get(key) || { average: 0, count: 0 }),
+      mine: item.rating,
+    });
+  });
+  return result;
+}
+exports.ratingSummary = ratingSummary;
 exports.create = catchAsync(async (req, res) => {
   const metadata = policy.metadata(req.body);
   const session = await mongoose.startSession();
@@ -65,10 +106,20 @@ exports.detail = catchAsync(async (req, res) => {
   const row = await readList(req.params.id, req.viewerId);
   const page = pageNumber(req.query.page);
   const start = (page - 1) * 24;
+  const summary = (await ratingSummary([row._id], req.viewerId)).get(
+    idOf(row),
+  ) || {
+    average: 0,
+    count: 0,
+    mine: null,
+  };
   res.json({
     data: {
       list: {
         ...preview(row),
+        ratingAverage: summary.average,
+        ratingCount: summary.count,
+        myRating: summary.mine ?? null,
         revision: row.revision,
         entries: row.entries.slice(start, start + 24),
         page,
@@ -76,6 +127,112 @@ exports.detail = catchAsync(async (req, res) => {
       },
     },
   });
+});
+exports.community = catchAsync(async (req, res) => {
+  const row = await readList(req.params.id, req.viewerId);
+  const page = pageNumber(req.query.page);
+  const comments = await ListComment.find({
+    list: row._id,
+    deletedAt: { $exists: false },
+  })
+    .sort({ createdAt: -1, _id: -1 })
+    .skip((page - 1) * 20)
+    .limit(21)
+    .lean();
+  const ratings = await ratingSummary([row._id], req.viewerId);
+  const summary = ratings.get(idOf(row)) || {
+    average: 0,
+    count: 0,
+    mine: null,
+  };
+  res.json({
+    data: {
+      comments: comments.slice(0, 20),
+      hasMore: comments.length > 20,
+      page,
+      ratingAverage: summary.average,
+      ratingCount: summary.count,
+      myRating: summary.mine ?? null,
+      canInteract:
+        !!req.viewerId && String(row.owner._id) !== String(req.viewerId),
+    },
+  });
+});
+exports.rate = catchAsync(async (req, res) => {
+  const row = await readList(req.params.id, req.user.id);
+  if (ownerId(row) === String(req.user.id))
+    throw new AppError('You cannot rate your own list.', 403);
+  const rating = req.body?.rating;
+  if (!Number.isInteger(rating) || rating < 1 || rating > 10)
+    throw new AppError('Rating must be a whole number from 1 to 10.', 400);
+  try {
+    await ListRating.findOneAndUpdate(
+      { list: row._id, user: req.user.id },
+      { $set: { rating } },
+      {
+        upsert: true,
+        new: true,
+        runValidators: true,
+        setDefaultsOnInsert: true,
+      },
+    );
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    await ListRating.updateOne(
+      { list: row._id, user: req.user.id },
+      { $set: { rating } },
+      { runValidators: true },
+    );
+  }
+  const summary = (await ratingSummary([row._id], req.user.id)).get(idOf(row));
+  res.json({ data: { ...summary } });
+});
+exports.createComment = catchAsync(async (req, res) => {
+  const row = await readList(req.params.id, req.user.id);
+  if (ownerId(row) === String(req.user.id))
+    throw new AppError('You cannot comment on your own list.', 403);
+  const content =
+    typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+  if (!content || content.length > 2000)
+    throw new AppError('Comment must contain 1 to 2000 characters.', 400);
+  const comment = await ListComment.create({
+    list: row._id,
+    user: req.user.id,
+    content,
+  });
+  await comment.populate('user', identity);
+  res.status(201).json({ data: { comment } });
+});
+exports.updateComment = catchAsync(async (req, res) => {
+  const row = await readList(req.params.id, req.user.id);
+  const content =
+    typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+  if (!content || content.length > 2000)
+    throw new AppError('Comment must contain 1 to 2000 characters.', 400);
+  const comment = await ListComment.findOneAndUpdate(
+    {
+      _id: req.params.commentId,
+      list: row._id,
+      user: req.user.id,
+      deletedAt: { $exists: false },
+    },
+    { $set: { content } },
+    { new: true, runValidators: true },
+  );
+  if (!comment) throw new AppError('Comment unavailable.', 404);
+  await comment.populate('user', identity);
+  res.json({ data: { comment } });
+});
+exports.removeComment = catchAsync(async (req, res) => {
+  const row = await readList(req.params.id, req.user.id);
+  const result = await ListComment.deleteOne({
+    _id: req.params.commentId,
+    list: row._id,
+    user: req.user.id,
+    deletedAt: { $exists: false },
+  });
+  if (!result.deletedCount) throw new AppError('Comment unavailable.', 404);
+  res.status(204).send();
 });
 exports.update = catchAsync(async (req, res) => {
   const row = await readList(req.params.id, req.user.id, true);
@@ -126,7 +283,19 @@ exports.update = catchAsync(async (req, res) => {
 });
 exports.remove = catchAsync(async (req, res) => {
   await readList(req.params.id, req.user.id, true);
-  await List.deleteOne({ _id: req.params.id, owner: req.user.id });
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      await List.deleteOne(
+        { _id: req.params.id, owner: req.user.id },
+        { session },
+      );
+      await ListRating.deleteMany({ list: req.params.id }, { session });
+      await ListComment.deleteMany({ list: req.params.id }, { session });
+    });
+  } finally {
+    await session.endSession();
+  }
   res.status(204).send();
 });
 async function spotlight() {
@@ -237,9 +406,21 @@ exports.directory = catchAsync(async (req, res) => {
       (a, b) =>
         ids.map(String).indexOf(idOf(a)) - ids.map(String).indexOf(idOf(b)),
     );
+  const pageItems = visible.slice(0, 20);
+  const summaries = await ratingSummary(
+    pageItems.map((item) => item._id),
+    viewer,
+  );
   res.json({
     data: {
-      items: visible.slice(0, 20).map(preview),
+      items: pageItems.map((item) => {
+        const summary = summaries.get(idOf(item)) || { average: 0, count: 0 };
+        return {
+          ...preview(item),
+          ratingAverage: summary.average,
+          ratingCount: summary.count,
+        };
+      }),
       hasMore: rows.length > 20,
       page,
     },

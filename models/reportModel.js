@@ -4,7 +4,7 @@ const schema = new mongoose.Schema(
   {
     kind: {
       type: String,
-      enum: ['reviews', 'replies', 'users', 'messages'],
+      enum: ['reviews', 'replies', 'list_comments', 'users', 'messages'],
       required: true,
     },
     target: { type: mongoose.Schema.Types.ObjectId, required: true },
