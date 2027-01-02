@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const policy = require('../utils/listPolicy');
 const { validateProfile } = require('../utils/profileValidation');
 const List = require('../models/customListModel');
+const Follow = require('../models/followModel');
 const ListRating = require('../models/customListRatingModel');
 const ListComment = require('../models/customListCommentModel');
 const Report = require('../models/reportModel');
@@ -190,4 +191,61 @@ test('list comment reports are accepted by the report schema', () => {
   });
   assert.equal(report.validateSync(), undefined);
   assert.ok(ListComment.schema.indexes().some(([fields]) => fields.list === 1));
+});
+test('following lists include public lists even before their creator adds titles', async (t) => {
+  const viewerId = '64a000000000000000000001';
+  const ownerId = '64a000000000000000000002';
+  let includesEmptyLists = false;
+  t.mock.method(social, 'blockedIds', async () => []);
+  t.mock.method(Follow, 'find', () => ({
+    distinct: async (field) => {
+      assert.equal(field, 'following');
+      return [ownerId];
+    },
+  }));
+  t.mock.method(List, 'distinct', async (field, filter) => {
+    assert.equal(field, 'owner');
+    includesEmptyLists = !Object.hasOwn(filter, 'entries.0');
+    return [ownerId];
+  });
+  t.mock.method(User, 'find', () => ({
+    select() {
+      return this;
+    },
+    lean: async () => [{ _id: ownerId }],
+  }));
+  t.mock.method(List, 'find', () => ({
+    sort() {
+      return this;
+    },
+    skip() {
+      return this;
+    },
+    limit() {
+      return this;
+    },
+    populate() {
+      return this;
+    },
+    lean: async () => [
+      {
+        _id: '64a000000000000000000003',
+        owner: { _id: ownerId, username: 'friend' },
+        name: 'Public watchlist',
+        audience: 'public',
+        entries: [],
+      },
+    ],
+  }));
+  t.mock.method(ListRating, 'aggregate', async () => []);
+  t.mock.method(ListRating, 'find', () => ({ lean: async () => [] }));
+
+  const result = await invoke(controller.directory, {
+    viewerId,
+    query: { scope: 'following', page: '1' },
+  });
+
+  assert.equal(includesEmptyLists, true);
+  assert.equal(result.data.items[0].name, 'Public watchlist');
+  assert.equal(result.data.items[0].count, 0);
 });

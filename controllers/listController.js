@@ -372,7 +372,7 @@ exports.directory = catchAsync(async (req, res) => {
           ],
         },
         audience: 'public',
-        'entries.0': { $exists: true },
+        ...(!following ? { 'entries.0': { $exists: true } } : {}),
       };
   if (following) {
     filter.owner.$in = follows;
