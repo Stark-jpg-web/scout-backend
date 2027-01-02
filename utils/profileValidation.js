@@ -1,3 +1,5 @@
+const normalizeUsername = (v) =>
+  typeof v === 'string' ? v.trim().toLowerCase().replace(/\s+/g, '_') : v;
 const AppError = require('./appError');
 
 const validBirthDate = (value) => {
@@ -44,6 +46,7 @@ function validateProfile(section, body) {
     }
   };
   if (section === 'info') {
+    body = { ...body, username: normalizeUsername(body.username) };
     check('firstName', (v) => text(v, 40) && !!v.trim());
     check('lastName', (v) => text(v, 40));
     check(
@@ -135,4 +138,4 @@ function validateProfile(section, body) {
   return result;
 }
 
-module.exports = { validBirthDate, validateProfile };
+module.exports = { validBirthDate, validateProfile, normalizeUsername };

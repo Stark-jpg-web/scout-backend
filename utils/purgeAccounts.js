@@ -29,6 +29,11 @@ module.exports = async () => {
     });
     await Promise.all([
       Library.deleteMany({ user: user._id }),
+      require('../models/customListModel').deleteMany({ owner: user._id }),
+      require('../models/reportModel').updateMany(
+        { kind: 'messages', author: user._id },
+        { $unset: { reportedBody: 1 } },
+      ),
       require('../models/messageModel').updateMany(
         { sender: user._id },
         { $set: { body: '[removed]', deletedAt: new Date() } },

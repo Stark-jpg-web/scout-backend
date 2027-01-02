@@ -7,7 +7,10 @@ const Library = require('../models/libraryModel');
 const Review = require('../models/reviewModel');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
-const { validateProfile } = require('../utils/profileValidation');
+const {
+  validateProfile,
+  normalizeUsername,
+} = require('../utils/profileValidation');
 const { sharedStore } = require('../middlewares/mongoRateLimitStore');
 const { publicBadge } = require('../utils/badgeCatalog');
 
@@ -53,7 +56,13 @@ exports.updateInfo = catchAsync(async (req, res) => {
   )
     throw new AppError('Please choose another username', 409);
   if (updates.username) updates.name = updates.username;
-  await update(req, res, updates);
+  try {
+    await update(req, res, updates);
+  } catch (error) {
+    if (error.code === 11000)
+      throw new AppError('Please choose another username', 409);
+    throw error;
+  }
 });
 exports.updateSection = (section) =>
   catchAsync(async (req, res) => {
@@ -75,7 +84,7 @@ exports.clearSection = (section) =>
     update(req, res, { $unset: { [section]: 1 } }),
   );
 exports.username = catchAsync(async (req, res) => {
-  const { username } = req.query;
+  const username = normalizeUsername(req.query.username);
   if (typeof username !== 'string' || !/^[a-z0-9_]{3,30}$/.test(username))
     throw new AppError(
       'Use 3–30 lowercase letters, numbers or underscores',
@@ -180,7 +189,7 @@ function buildActivity(items, limit = 20) {
       title: item.title || '',
       posterPath: item.posterPath || '',
     };
-    const fallback = item.updatedAt || item.addedAt || item.createdAt;
+    const fallback = item.addedAt || item.createdAt || item.updatedAt;
     if (item.userRating != null) {
       events.push({
         ...base,
@@ -206,7 +215,13 @@ function buildActivity(items, limit = 20) {
   });
   return events
     .filter((event) => event.at)
-    .sort((a, b) => new Date(b.at) - new Date(a.at))
+    .sort(
+      (a, b) =>
+        new Date(b.at) - new Date(a.at) ||
+        a.mediaType.localeCompare(b.mediaType) ||
+        a.mediaId - b.mediaId ||
+        a.action.localeCompare(b.action),
+    )
     .slice(0, limit);
 }
 
@@ -303,7 +318,7 @@ exports.publicProfile = catchAsync(async (req, res) => {
         .select(
           'mediaId mediaType title posterPath userRating isFavorite isWatchlisted ratedAt favoriteAt watchlistAt updatedAt addedAt createdAt',
         )
-        .sort({ updatedAt: -1 })
+        .sort({ addedAt: -1 })
         .limit(36)
         .lean()
     : [];
@@ -335,6 +350,7 @@ exports.publicProfile = catchAsync(async (req, res) => {
         createdAt: user.createdAt,
         accentColor: user.preferences?.accentColor,
         activityPrivacy,
+        canShowActivity,
         favoritesPrivacy,
         watchlistPrivacy,
         activity,
@@ -343,6 +359,89 @@ exports.publicProfile = catchAsync(async (req, res) => {
           : 0,
         reviews: canShowActivity ? publicReviews[0]?.recent || [] : [],
       },
+    },
+  });
+});
+
+// Paginate actual current media actions after applying source and activity privacy.
+exports.activity = catchAsync(async (req, res) => {
+  const viewer = req.user?.id || req.viewerId;
+  const lookup = req.params.username;
+  const user = await User.findOne(
+    lookup
+      ? {
+          $or: [
+            { username: lookup },
+            { name: lookup },
+            ...(/^[a-f0-9]{24}$/i.test(lookup) ? [{ _id: lookup }] : []),
+          ],
+        }
+      : { _id: viewer },
+  )
+    .select('preferences')
+    .lean();
+  if (!user) throw new AppError('Account unavailable', 404);
+  const social = require('../utils/socialAccess');
+  const context = await social.relationship(viewer, user._id);
+  if (!social.canView(user.preferences?.activityPrivacy || 'public', context))
+    throw new AppError('Activity unavailable', 404);
+  const page = Math.max(1, Math.min(10000, parseInt(req.query.page, 10) || 1));
+  const kinds = [
+    ['rated', { userRating: { $ne: null } }, 'ratedAt', 'public'],
+    [
+      'favorited',
+      { isFavorite: true },
+      'favoriteAt',
+      user.preferences?.favoritesPrivacy || 'only_me',
+    ],
+    [
+      'watchlisted',
+      { isWatchlisted: true },
+      'watchlistAt',
+      user.preferences?.watchlistPrivacy || 'only_me',
+    ],
+  ].filter(
+    ([kind, , , audience]) =>
+      (!req.query.kind || req.query.kind === kind) &&
+      social.canView(audience, context),
+  );
+  const count = page * 20 + 1;
+  const records = await Promise.all(
+    kinds.map(async ([action, filter, field]) => {
+      const rows = await Library.aggregate([
+        { $match: { user: user._id, ...filter } },
+        {
+          $project: {
+            mediaId: 1,
+            mediaType: 1,
+            title: 1,
+            posterPath: 1,
+            ...(action === 'rated' ? { rating: '$userRating' } : {}),
+            at: {
+              $ifNull: [`$${field}`, { $ifNull: ['$addedAt', '$createdAt'] }],
+            },
+          },
+        },
+        { $sort: { at: -1, mediaType: 1, mediaId: 1 } },
+        { $limit: count },
+      ]);
+      return rows.map((row) => ({ ...row, action }));
+    }),
+  );
+  const events = records
+    .flat()
+    .sort(
+      (a, b) =>
+        new Date(b.at) - new Date(a.at) ||
+        a.mediaType.localeCompare(b.mediaType) ||
+        a.mediaId - b.mediaId ||
+        a.action.localeCompare(b.action),
+    );
+  res.json({
+    data: {
+      items: events.slice((page - 1) * 20, page * 20),
+      hasMore: events.length > page * 20,
+      page,
     },
   });
 });

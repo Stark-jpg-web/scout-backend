@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const User = require('../models/userModel');
 const Follow = require('../models/followModel');
@@ -12,6 +13,9 @@ const {
 } = require('../utils/messagingPolicy');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
+const social = require('../utils/socialAccess');
+
+const digest = (body) => crypto.createHash('sha256').update(body).digest('hex');
 
 const identity = 'firstName username name avatar.url';
 const objectId = (id) => new mongoose.Types.ObjectId(id);
@@ -87,17 +91,64 @@ exports.inbox = catchAsync(async (req, res) => {
     participants: actor,
     $or: [{ status: 'accepted' }, { status: 'pending', requestTo: actor }],
   };
-  const [threads, counts, arrival] = await Promise.all([
-    Conversation.find(filter)
-      .sort({ updatedAt: -1, _id: -1 })
-      .skip((page - 1) * 20)
-      .limit(21)
-      .populate('participants', identity)
-      .lean(),
+  const blocked = await social.blockedIds(actor);
+  const excluded = blocked.map((id) => objectId(id));
+  const activePeers = await User.find({
+    _id: {
+      $in: await Conversation.distinct('participants', { participants: actor }),
+    },
+  })
+    .select('_id')
+    .lean();
+  const activeIds = activePeers.map((u) => u._id);
+  const base = {
+    participants: {
+      $all: [objectId(actor)],
+      $nin: excluded,
+      $not: { $elemMatch: { $nin: activeIds } },
+    },
+  };
+  const match = {
+    ...filter,
+    ...base,
+    ...(requests
+      ? { requestTo: objectId(actor) }
+      : {
+          $or: [
+            { status: 'accepted' },
+            { status: 'pending', initiator: objectId(actor) },
+          ],
+        }),
+  };
+  const lookup = {
+    $lookup: {
+      from: Message.collection.name,
+      localField: '_id',
+      foreignField: 'conversation',
+      pipeline: [
+        { $sort: { seq: -1 } },
+        { $limit: 1 },
+        {
+          $project: { body: 1, deletedAt: 1, sender: 1, createdAt: 1, seq: 1 },
+        },
+      ],
+      as: 'last',
+    },
+  };
+  const [threads, counts, arrivals] = await Promise.all([
+    Conversation.aggregate([
+      { $match: match },
+      lookup,
+      { $set: { last: { $first: '$last' } } },
+      { $sort: { 'last.createdAt': -1, _id: -1 } },
+      { $skip: (page - 1) * 20 },
+      { $limit: 21 },
+    ]),
     Conversation.aggregate([
       {
         $match: {
-          participants: objectId(actor),
+          ...eligible,
+          ...base,
           $or: [
             { status: 'accepted' },
             { status: 'pending', requestTo: objectId(actor) },
@@ -107,49 +158,94 @@ exports.inbox = catchAsync(async (req, res) => {
       {
         $group: {
           _id: null,
-          unread: { $sum: { $ifNull: [`$unread.${actor}`, 0] } },
+          inboxUnread: {
+            $sum: {
+              $cond: [
+                { $eq: ['$status', 'accepted'] },
+                { $ifNull: [`$unread.${actor}`, 0] },
+                0,
+              ],
+            },
+          },
+          requestCount: {
+            $sum: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] },
+          },
         },
       },
     ]),
-    Conversation.findOne({ ...eligible, [`unread.${actor}`]: { $gt: 0 } })
-      .sort({ updatedAt: -1 })
-      .populate('participants', identity)
-      .lean(),
+    Conversation.aggregate([
+      {
+        $match: {
+          ...base,
+          $or: [
+            { status: 'accepted' },
+            { status: 'pending', requestTo: objectId(actor) },
+          ],
+        },
+      },
+      {
+        $lookup: {
+          from: Message.collection.name,
+          localField: '_id',
+          foreignField: 'conversation',
+          pipeline: [
+            {
+              $match: {
+                sender: { $ne: objectId(actor) },
+                deletedAt: { $exists: false },
+              },
+            },
+            { $sort: { seq: -1 } },
+            { $limit: 1 },
+            { $project: { createdAt: 1, seq: 1 } },
+          ],
+          as: 'arrival',
+        },
+      },
+      { $set: { arrival: { $first: '$arrival' } } },
+      { $match: { 'arrival._id': { $exists: true } } },
+      { $sort: { 'arrival.createdAt': -1, 'arrival._id': -1 } },
+      { $limit: 1 },
+    ]),
   ]);
-  const blockRows = await Block.find({
-    $or: [{ blocker: actor }, { blocked: actor }],
-  }).lean();
-  const blockedIds = new Set(
-    blockRows.map((b) =>
-      String(b.blocker) === actor ? String(b.blocked) : String(b.blocker),
-    ),
-  );
+  const users = await User.find({
+    _id: { $in: [...threads, ...arrivals].flatMap((t) => t.participants) },
+  })
+    .select(identity)
+    .lean();
+  const byId = new Map(users.map((u) => [String(u._id), u]));
+  const peerOf = (t) => byId.get(otherMember(t, actor));
+  const arrival = arrivals[0];
+  const inboxUnread = counts[0]?.inboxUnread || 0;
+  const requestCount = counts[0]?.requestCount || 0;
   res.json({
     data: {
-      items: threads.slice(0, 20).map((thread) => ({
-        _id: thread._id,
-        status: thread.status,
-        requestTo: thread.requestTo,
-        peer:
-          thread.participants.find((u) => u && String(u._id) !== actor) || null,
-        unread: thread.unread?.[actor] || 0,
-        updatedAt: thread.updatedAt,
-        blocked: thread.participants.some(
-          (u) => u && blockedIds.has(String(u._id)),
-        ),
+      items: threads.slice(0, 20).map((t) => ({
+        _id: t._id,
+        status: t.status,
+        requestTo: t.requestTo,
+        peer: peerOf(t) || null,
+        unread: t.unread?.[actor] || 0,
+        updatedAt: t.last?.createdAt || t.createdAt,
+        preview:
+          peerOf(t) && !t.last?.deletedAt ? t.last?.body?.slice(0, 180) : '',
+        previewDeleted: !!t.last?.deletedAt,
+        previewOwn: String(t.last?.sender) === actor,
+        blocked: false,
       })),
-      arrival: arrival
-        ? {
-            _id: arrival._id,
-            peer: arrival.participants.find(
-              (u) => u && String(u._id) !== actor,
-            ),
-            blocked: arrival.participants.some(
-              (u) => u && blockedIds.has(String(u._id)),
-            ),
-          }
-        : null,
-      unread: counts[0]?.unread || 0,
+      arrival:
+        arrival && peerOf(arrival)
+          ? {
+              _id: arrival._id,
+              peer: peerOf(arrival),
+              messageId: arrival.arrival._id,
+              createdAt: arrival.arrival.createdAt,
+              seq: arrival.arrival.seq,
+            }
+          : null,
+      unread: inboxUnread + requestCount,
+      inboxUnread,
+      requestCount,
       page,
       hasMore: threads.length > 20,
       realtimeConfigured: realtime.configured(),
@@ -191,7 +287,11 @@ exports.history = catchAsync(async (req, res) => {
   if (peer) delete peer.preferences;
   res.json({
     data: {
-      thread,
+      thread: {
+        ...thread,
+        themes: undefined,
+        theme: thread.themes?.[req.user.id] || '',
+      },
       peer,
       canSend,
       blocked: !!blocked,
@@ -220,6 +320,7 @@ exports.send = catchAsync(async (req, res) => {
         sender: actor,
         clientId: fields.clientId,
       })
+        .select('+originalHash')
         .session(session)
         .lean();
       if (existing) {
@@ -230,10 +331,16 @@ exports.send = catchAsync(async (req, res) => {
         );
         if (
           otherMember(previous, actor) !== recipient ||
-          existing.body !== fields.body
+          (existing.originalHash
+            ? existing.originalHash !== digest(fields.body)
+            : !existing.deletedAt && existing.body !== fields.body)
         )
           throw new AppError('This retry ID belongs to another message.', 409);
-        result = { message: existing, thread: previous };
+        delete existing.originalHash;
+        result = {
+          message: existing,
+          thread: { ...previous, themes: undefined },
+        };
         return;
       }
       const owner = await User.findById(recipient)
@@ -281,6 +388,7 @@ exports.send = catchAsync(async (req, res) => {
         [
           {
             ...fields,
+            originalHash: digest(fields.body),
             sender: actor,
             conversation: thread._id,
             seq: thread.lastSeq,
@@ -289,7 +397,9 @@ exports.send = catchAsync(async (req, res) => {
         { session },
       );
       await realtime.enqueue(participants, session);
-      result = { message, thread };
+      const clean = message.toObject();
+      delete clean.originalHash;
+      result = { message: clean, thread: { ...thread, themes: undefined } };
     });
   } finally {
     await session.endSession();
@@ -363,6 +473,7 @@ exports.receipt = catchAsync(async (req, res) => {
           conversation: thread._id,
           sender: { $ne: actor },
           seq: { $gt: seq },
+          deletedAt: { $exists: false },
         }).session(session);
       }
       await Conversation.updateOne(
@@ -405,8 +516,103 @@ exports.peer = catchAsync(async (req, res) => {
   res.json({
     data: {
       peer,
-      thread,
+      thread: thread
+        ? { ...thread, themes: undefined, theme: thread.themes?.[actor] || '' }
+        : null,
       canSend: canSend && (!thread || thread.status === 'accepted'),
     },
   });
+});
+
+exports.mutateMessage = catchAsync(async (req, res) => {
+  const actor = req.user.id;
+  if (!validId(req.params.messageId))
+    throw new AppError('Message unavailable.', 404);
+  const initial = await threadFor(req.params.id, actor);
+  const peer = otherMember(initial, actor);
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      await lockAccounts([actor, peer], session);
+      const thread = await threadFor(req.params.id, actor, session);
+      const message = await Message.findOne({
+        _id: req.params.messageId,
+        conversation: thread._id,
+        sender: actor,
+      })
+        .select('+originalHash')
+        .session(session)
+        .lean();
+      if (!message) throw new AppError('Message unavailable.', 404);
+      const deleting = req.method === 'DELETE';
+      if (message.deletedAt) {
+        if (deleting) return;
+        throw new AppError('Message removed.', 409);
+      }
+      const hash = message.originalHash || digest(message.body);
+      if (!deleting) {
+        await assertUnblocked(actor, peer, session);
+        const recipient = await User.findById(peer)
+          .select('preferences')
+          .session(session)
+          .lean();
+        contactMode(
+          recipient?.preferences,
+          await mutualFollow(actor, peer, session),
+        );
+        if (thread.status === 'declined')
+          throw new AppError('Request unavailable.', 403);
+        if (req.body.revision !== (message.revision || 0))
+          throw new AppError('Message changed.', 409);
+      }
+      const patch = deleting
+        ? { body: '[removed]', deletedAt: new Date() }
+        : {
+            body: validateMessage({
+              text: req.body.text,
+              clientId: message.clientId,
+            }).body,
+            editedAt: new Date(),
+          };
+      await Message.updateOne(
+        { _id: message._id, deletedAt: { $exists: false } },
+        { $set: { ...patch, originalHash: hash }, $inc: { revision: 1 } },
+        { session },
+      );
+      if (deleting && message.seq > (thread.readThrough?.[peer] || 0)) {
+        const count = await Message.countDocuments({
+          conversation: thread._id,
+          sender: actor,
+          deletedAt: { $exists: false },
+          seq: { $gt: thread.readThrough?.[peer] || 0 },
+        }).session(session);
+        await Conversation.updateOne(
+          { _id: thread._id },
+          { $set: { [`unread.${peer}`]: count } },
+          { session, timestamps: false },
+        );
+      }
+      await realtime.enqueue([actor, peer], session);
+    });
+  } finally {
+    await session.endSession();
+  }
+  await notify([actor, peer]);
+  res.json({ status: 'success' });
+});
+exports.theme = catchAsync(async (req, res) => {
+  const actor = req.user.id;
+  const thread = await threadFor(req.params.id, actor);
+  const path = req.body?.backdropPath;
+  if (
+    typeof path !== 'string' ||
+    (path && !/^\/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/.test(path))
+  )
+    throw new AppError('Invalid backdrop.', 400);
+  await Conversation.updateOne(
+    { _id: thread._id, participants: actor },
+    { $set: { [`themes.${actor}`]: path } },
+    { timestamps: false },
+  );
+  res.json({ status: 'success' });
 });

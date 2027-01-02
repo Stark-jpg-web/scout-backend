@@ -70,6 +70,7 @@ const mediaSchema = new mongoose.Schema(
       max: [10, 'Rating must be below or equal to 10'],
       set: (val) => Math.round(val * 10) / 10,
     },
+    popularity: { type: Number, default: 0 },
     voteCount: {
       type: Number,
       default: 0,

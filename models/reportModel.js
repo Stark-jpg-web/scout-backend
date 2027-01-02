@@ -19,6 +19,7 @@ const schema = new mongoose.Schema(
     },
     category: { type: String, trim: true, maxlength: 60 },
     details: { type: String, trim: true, maxlength: 2000 },
+    reportedBody: { type: String, maxlength: 10000 },
     reason: { type: String, required: true, maxlength: 2200 },
     status: {
       type: String,

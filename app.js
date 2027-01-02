@@ -159,6 +159,7 @@ app.use('/api/v1/discussions', discussionRouter);
 app.use('/api/v1/community', require('./routes/communityRoutes'));
 app.use('/api/v1/social', require('./routes/socialRoutes'));
 app.use('/api/v1/messaging', require('./routes/messagingRoutes'));
+app.use('/api/v1/lists', require('./routes/listRoutes'));
 
 // handling unhandled routes (middleware)
 app.use((req, res, next) => {
