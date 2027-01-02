@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 const schema = new mongoose.Schema(
   {
-    kind: { type: String, enum: ['reviews', 'replies'], required: true },
+    kind: { type: String, enum: ['reviews', 'replies', 'users'], required: true },
     target: { type: mongoose.Schema.Types.ObjectId, required: true },
     author: {
       type: mongoose.Schema.Types.ObjectId,
@@ -13,10 +13,12 @@ const schema = new mongoose.Schema(
       ref: 'User',
       required: true,
     },
-    reason: { type: String, required: true, maxlength: 500 },
+    category: { type: String, trim: true, maxlength: 60 },
+    details: { type: String, trim: true, maxlength: 2000 },
+    reason: { type: String, required: true, maxlength: 2200 },
     status: {
       type: String,
-      enum: ['pending', 'kept', 'deleted'],
+      enum: ['pending', 'kept', 'deleted', 'dismissed'],
       default: 'pending',
     },
     resolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },

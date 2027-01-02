@@ -33,7 +33,7 @@ const signToken = (id, sessionVersion = 0) =>
     expiresIn: process.env.JWT_EXPIRY || '7d',
   });
 
-const createJWTToken = (user, statusCode, req, res) => {
+const createJWTToken = (user, statusCode, req, res, extraData = {}) => {
   const cookieDays = Number(process.env.JWT_COOKIE_EXPIRES_IN) || 5;
   const token = signToken(user._id, user.sessionVersion || 0);
   res.cookie('jwt', token, {
@@ -46,9 +46,10 @@ const createJWTToken = (user, statusCode, req, res) => {
   res.status(statusCode).json({
     status: 'success',
     token,
-    data: { user },
+    data: { ...extraData, user },
   });
 };
+exports.createJWTToken = createJWTToken;
 
 exports.signUp = catchAsync(async (req, res, next) => {
   let proof;

@@ -45,6 +45,8 @@ module.exports = (user) => {
   ];
   const note =
     'Your watchlist, favorites, ratings and notes are saved securely to your Scout account. Sign in on another device to access your collection.';
+  const spamNotice =
+    'Important: Emails from Scout may arrive in your Spam or Junk folder. Please check there and mark us as not spam so you don’t miss future messages.';
 
   return {
     email: user.email,
@@ -59,6 +61,7 @@ module.exports = (user) => {
       `Favorites ${appURL}/favorites`,
       'Make Scout feel like home. Switch between English and Arabic or choose a light or dark theme in Settings.',
       note,
+      spamNotice,
       'Happy watching,\nThe Scout team',
       'You received this welcome email because an account was created with your email address. If this was not you, you can ignore this message.',
     ].join('\n\n'),
@@ -115,6 +118,9 @@ module.exports = (user) => {
             <p style="margin:0;font-size:13px;line-height:22px;color:#62534b;">Browse in English or Arabic and choose a light or dark theme from Settings.</p>
           </td></tr></table>
           <p style="margin:18px 0 0;font-size:12px;line-height:20px;color:#62534b;">${note}</p>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:16px;"><tr><td bgcolor="#fff3d6" style="padding:14px 16px;border-left:4px solid #b98524;border-radius:6px;">
+            <p style="margin:0;font-size:13px;line-height:22px;color:#2a211d;"><strong>${escapeHtml(spamNotice)}</strong></p>
+          </td></tr></table>
         </td></tr>
         <tr><td style="padding:24px 28px 32px;">
           <p style="margin:0;font-size:14px;line-height:24px;">Happy watching,<br><strong>The Scout team</strong></p>

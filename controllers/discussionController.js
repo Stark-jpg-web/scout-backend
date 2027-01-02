@@ -111,6 +111,20 @@ const contentFields = (body) => {
     containsSpoilers: body.containsSpoilers === true,
   };
 };
+const reviewContentFields = (body) => {
+  if (
+    !body ||
+    (body.content !== undefined && typeof body.content !== 'string') ||
+    (body.containsSpoilers !== undefined &&
+      typeof body.containsSpoilers !== 'boolean')
+  )
+    throw new AppError('Invalid review content.', 400);
+  const content = typeof body.content === 'string' ? body.content.trim() : '';
+  return {
+    content,
+    containsSpoilers: content ? body.containsSpoilers === true : false,
+  };
+};
 const getDocument = async (req) => {
   if (!validId(req.params.id)) throw new AppError('Comment unavailable', 404);
   const Model = req.params.kind === 'replies' ? Reply : Review;
@@ -197,7 +211,7 @@ exports.mine = catchAsync(async (req, res) => {
 });
 exports.saveReview = catchAsync(async (req, res) => {
   const target = parseMediaTarget(req);
-  const fields = contentFields(req.body);
+  const fields = reviewContentFields(req.body);
   const rating = parseRating(req.body);
   if (rating === null)
     throw new AppError('Choose a rating from 1 to 10 for your review.', 400);

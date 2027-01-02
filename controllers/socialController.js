@@ -7,6 +7,7 @@ const { notify } = require('../utils/notifications');
 const access = require('../utils/socialAccess');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
+const { publicBadge } = require('../utils/badgeCatalog');
 const valid = (id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id);
 const countActive = async (filter, other) => {
   const rows = await Follow.aggregate([
@@ -405,6 +406,49 @@ exports.collection = catchAsync(async (req, res) => {
       })),
       hasMore: docs.length > limit,
       page: current,
+    },
+  });
+});
+
+exports.search = catchAsync(async (req, res) => {
+  const raw = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  const query = raw.replace(/^@+/, '').slice(0, 60);
+  if (!query) {
+    return res.json({ data: { users: [], total: 0, page: 1, hasMore: false } });
+  }
+  const current = page(req);
+  const limit = 20;
+  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(escaped, 'i');
+  const blocked = await access.blockedIds(req.viewerId);
+  const filter = {
+    active: { $ne: false },
+    $or: [{ username: pattern }, { firstName: pattern }, { lastName: pattern }, { name: pattern }],
+    ...(blocked.length ? { _id: { $nin: blocked } } : {}),
+  };
+  const [docs, total] = await Promise.all([
+    User.find(filter)
+      .select('username name firstName lastName avatar.url badges equippedBadge role')
+      .sort({ username: 1, _id: 1 })
+      .skip((current - 1) * limit)
+      .limit(limit + 1)
+      .lean(),
+    User.countDocuments(filter),
+  ]);
+  const users = docs.slice(0, limit).map((u) => ({
+    _id: u._id,
+    username: u.username || u.name,
+    firstName: u.firstName || '',
+    lastName: u.lastName || '',
+    avatar: u.avatar?.url ? { url: u.avatar.url } : undefined,
+    badge: publicBadge(u),
+  }));
+  res.json({
+    data: {
+      users,
+      total,
+      page: current,
+      hasMore: docs.length > limit,
     },
   });
 });

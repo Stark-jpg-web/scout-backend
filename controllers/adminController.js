@@ -7,7 +7,7 @@ const Audit = require('../models/adminAuditModel');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
 const moderationReason = require('../utils/moderationReason');
-const { publicBadge } = require('../utils/badgeCatalog');
+const { publicBadge, byKey } = require('../utils/badgeCatalog');
 
 const fields =
   'username name firstName avatar.url role badges equippedBadge createdAt +active +accountRemoval';
@@ -241,4 +241,61 @@ exports.role = catchAsync(async (req, res) => {
     await session.endSession();
   }
   res.status(204).send();
+});
+
+exports.updateBadge = catchAsync(async (req, res) => {
+  if (!validId(req.params.id)) throw new AppError('Account unavailable.', 404);
+  const { badge, action, reason = 'Admin badge update' } = req.body || {};
+  if (typeof badge !== 'string' || !byKey.has(badge) || badge === 'admin') {
+    throw new AppError('Choose a valid grantable badge.', 400);
+  }
+  if (!['grant', 'revoke'].includes(action)) {
+    throw new AppError('Action must be grant or revoke.', 400);
+  }
+  const cleanReason =
+    typeof reason === 'string' && reason.trim().length >= 3
+      ? reason.trim().slice(0, 500)
+      : 'Admin badge update';
+  const target = await User.findById(req.params.id).select(
+    'role badges equippedBadge username name',
+  );
+  if (!target) throw new AppError('Account unavailable.', 404);
+  if (target.role === 'owner' && req.user.role !== 'owner') {
+    throw new AppError('You cannot modify badges for this account.', 403);
+  }
+  let updated;
+  if (action === 'grant') {
+    const alreadyHas = target.badges?.some((item) => item.key === badge);
+    if (!alreadyHas) {
+      target.badges.push({ key: badge, awardedAt: new Date() });
+    }
+    if (!target.equippedBadge) target.equippedBadge = badge;
+    await target.save({ validateBeforeSave: false });
+    updated = target;
+  } else {
+    updated = await User.findByIdAndUpdate(
+      target._id,
+      {
+        $pull: { badges: { key: badge } },
+        ...(target.equippedBadge === badge
+          ? { $set: { equippedBadge: null } }
+          : {}),
+      },
+      { new: true },
+    );
+  }
+  await Audit.create({
+    administrator: req.user.id,
+    targetUser: target._id,
+    action: `badge.${action}.${badge}`,
+    reason: cleanReason,
+  });
+  res.json({
+    status: 'success',
+    data: {
+      badges: updated.badges || [],
+      equippedBadge: updated.equippedBadge || null,
+      badge: publicBadge(updated),
+    },
+  });
 });

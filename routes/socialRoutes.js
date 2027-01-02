@@ -8,6 +8,18 @@ router.use((req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
 });
+router.get(
+  '/search',
+  optionalViewer,
+  rateLimit({
+    ...sharedStore('social-search'),
+    windowMs: 60000,
+    limit: 60,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+  }),
+  social.search,
+);
 router.get('/requests', auth.protect, social.requests);
 router.get('/blocks', auth.protect, social.blocks);
 router.get('/me', auth.protect, social.summary);

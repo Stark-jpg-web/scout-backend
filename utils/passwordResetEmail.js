@@ -15,6 +15,9 @@ module.exports = (user, resetURL) => {
   const name = user.name || 'there';
   const link = escapeHtml(url.href);
 
+  const spamNotice =
+    'Important: Emails from Scout may arrive in your Spam or Junk folder. Please check there and mark us as not spam so you don’t miss future messages.';
+
   return {
     email: user.email,
     subject: 'Reset your Scout password',
@@ -24,6 +27,7 @@ module.exports = (user, resetURL) => {
       `Choose a new password using this link. It expires in 10 minutes and can be used once.\n${url.href}`,
       'If the link has expired, request a new one.',
       'If you did not request this, ignore this email. Your password will stay the same.',
+      spamNotice,
       'Keep this link private. Anyone with access to it can reset your password.',
       'The Scout team',
     ].join('\n\n'),
@@ -61,6 +65,11 @@ module.exports = (user, resetURL) => {
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td bgcolor="#eee5db" style="padding:20px;border-radius:8px;">
             <h2 style="margin:0 0 8px;font-size:14px;line-height:22px;">Didn’t request a password reset?</h2>
             <p style="margin:0;font-size:13px;line-height:22px;color:#62534b;">You can ignore this email. Your password will stay the same unless you use the link to set a new one.</p>
+          </td></tr></table>
+        </td></tr>
+        <tr><td style="padding:20px 28px 0;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td bgcolor="#fff3d6" style="padding:14px 16px;border-left:4px solid #b98524;border-radius:6px;">
+            <p style="margin:0;font-size:13px;line-height:22px;color:#2a211d;"><strong>${escapeHtml(spamNotice)}</strong></p>
           </td></tr></table>
         </td></tr>
         <tr><td style="padding:24px 28px 0;">

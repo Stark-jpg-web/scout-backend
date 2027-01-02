@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const validator = require('validator');
 const User = require('../models/userModel');
 const AccountAccess = require('../models/accountAccessModel');
+const { createJWTToken } = require('./authController');
 const { sendAccountAccessEmail } = require('../utils/authEmails');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
@@ -76,19 +77,36 @@ exports.verifyAccess = catchAsync(async (req, res, next) => {
     return next(
       new AppError('This link is invalid or expired. Request a new one.', 400),
     );
-  const exists = await User.exists({ email: challenge.email });
-  const signupTicket = exists
-    ? undefined
-    : jwt.sign(
-        { purpose: 'signup', email: challenge.email },
-        process.env.JWT_SECRET,
-        { algorithm: 'HS256', expiresIn: '15m' },
+  const existingUser = await User.findOne({ email: challenge.email }).select(
+    '+sessionVersion +active',
+  );
+  if (existingUser) {
+    if (existingUser.active === false) {
+      return next(
+        new AppError('This account is disabled. Contact support.', 403),
       );
+    }
+    if (!existingUser.emailVerifiedAt) {
+      existingUser.emailVerifiedAt = new Date();
+      if (typeof existingUser.save === 'function') {
+        await existingUser.save({ validateBeforeSave: false });
+      }
+    }
+    return createJWTToken(existingUser, 200, req, res, {
+      email: challenge.email,
+      next: 'authenticated',
+    });
+  }
+  const signupTicket = jwt.sign(
+    { purpose: 'signup', email: challenge.email },
+    process.env.JWT_SECRET,
+    { algorithm: 'HS256', expiresIn: '15m' },
+  );
   return res.json({
     status: 'success',
     data: {
       email: challenge.email,
-      next: exists ? 'password' : 'signup',
+      next: 'signup',
       signupTicket,
     },
   });

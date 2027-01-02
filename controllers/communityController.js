@@ -9,37 +9,108 @@ const { notify } = require('../utils/notifications');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
 const valid = (id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id);
-const model = (kind) =>
-  kind === 'reviews' ? Review : kind === 'replies' ? Reply : null;
+const models = { reviews: Review, replies: Reply, users: User };
+const model = (kind) => models[kind] || null;
+const REPORT_CATEGORIES = {
+  reviews: [
+    'spoilers',
+    'harassment',
+    'hate_speech',
+    'spam',
+    'off_topic',
+    'other',
+  ],
+  replies: [
+    'spoilers',
+    'harassment',
+    'hate_speech',
+    'spam',
+    'off_topic',
+    'other',
+  ],
+  users: [
+    'impersonation',
+    'harassment',
+    'spam',
+    'inappropriate_profile',
+    'other',
+  ],
+};
+const countWords = (text) =>
+  String(text || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
 const target = async (kind, id, session) => {
   if (!model(kind) || !valid(id))
-    throw new AppError('Comment unavailable', 404);
+    throw new AppError(
+      kind === 'users' ? 'User unavailable' : 'Comment unavailable',
+      404,
+    );
   const doc = await model(kind)
     .findById(id)
     .session(session || null);
+  if (kind === 'users') {
+    if (!doc || doc.active === false)
+      throw new AppError('User unavailable', 404);
+    return doc;
+  }
   if (!doc || doc.deletedAt) throw new AppError('Comment unavailable', 404);
   return doc;
 };
 exports.report = catchAsync(async (req, res) => {
-  const doc = await target(req.params.kind, req.params.id);
-  const author = doc.user?._id || doc.user;
+  const kind = req.params.kind;
+  const doc = await target(kind, req.params.id);
+  const author = kind === 'users' ? doc._id : doc.user?._id || doc.user;
   if (String(author) === req.user.id)
-    throw new AppError('You cannot report your own comment.', 400);
-  const reason = req.body?.reason;
-  if (typeof reason !== 'string' || !reason.trim() || reason.length > 500)
+    throw new AppError(
+      kind === 'users'
+        ? 'You cannot report your own account.'
+        : 'You cannot report your own comment.',
+      400,
+    );
+  const rawCategory =
+    typeof req.body?.category === 'string' ? req.body.category.trim() : '';
+  const rawDetails =
+    typeof req.body?.details === 'string' ? req.body.details.trim() : '';
+  const legacyReason =
+    typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+
+  let category = '';
+  let details = '';
+  let reason = '';
+
+  if (rawCategory) {
+    const allowed = REPORT_CATEGORIES[kind] || [];
+    if (!allowed.includes(rawCategory))
+      throw new AppError('Choose a valid report reason.', 400);
+    if (rawDetails && countWords(rawDetails) > 200)
+      throw new AppError('Report details cannot exceed 200 words.', 400);
+    if (rawDetails.length > 2000)
+      throw new AppError('Report details are too long.', 400);
+    category = rawCategory;
+    details = rawDetails;
+    reason = details ? `${category}: ${details}` : category;
+  } else if (legacyReason && legacyReason.length <= 500) {
+    reason = legacyReason;
+  } else {
     throw new AppError('Enter a report reason (up to 500 characters).', 400);
+  }
+
   const record = await Report.findOneAndUpdate(
-    { kind: req.params.kind, target: doc._id, reporter: req.user.id },
-    { $setOnInsert: { author, reason: reason.trim() } },
+    { kind, target: doc._id, reporter: req.user.id },
+    { $setOnInsert: { author, reason, category: category || undefined, details: details || undefined } },
     { upsert: true, new: true },
   );
-  const moderators = await User.find({
+  // Report notifications go strictly to active moderators, admins, and owners.
+  const staff = await User.find({
     role: { $in: ['moderator', 'admin', 'owner'] },
+    active: { $ne: false },
   })
     .select('_id')
     .lean();
   await Promise.all(
-    moderators.map((user) =>
+    staff.map((user) =>
       notify({
         recipient: user._id,
         actor: req.user.id,
@@ -60,22 +131,30 @@ exports.reports = catchAsync(async (req, res) => {
     .lean();
   const rows = await Promise.all(
     reports.slice(0, 20).map(async (report) => {
-      const doc = await model(report.kind).findById(report.target).lean();
+      const isUser = report.kind === 'users';
+      const doc = isUser
+        ? null
+        : await model(report.kind).findById(report.target).lean();
       const author = await User.findById(report.author)
-        .select('firstName username +reportedDeletionCount')
+        .select('firstName username avatar.url +reportedDeletionCount +active')
         .lean();
       return {
         ...report,
-        content: doc?.deletedAt ? '' : doc?.content,
+        content: isUser ? '' : doc?.deletedAt ? '' : doc?.content,
         author,
-        unavailable: !doc || !!doc.deletedAt,
+        unavailable: isUser
+          ? !author || author.active === false
+          : !doc || !!doc.deletedAt,
       };
     }),
   );
   res.json({ data: { reports: rows, hasMore: reports.length > 20, page } });
 });
 exports.resolve = catchAsync(async (req, res) => {
-  if (!valid(req.params.id) || !['keep', 'delete'].includes(req.body?.decision))
+  if (
+    !valid(req.params.id) ||
+    !['keep', 'delete', 'dismiss'].includes(req.body?.decision)
+  )
     throw new AppError('Invalid decision', 400);
   const session = await mongoose.startSession();
   let count = 0;
@@ -91,7 +170,10 @@ exports.resolve = catchAsync(async (req, res) => {
         count = author?.reportedDeletionCount || 0;
         return;
       }
-      const deleting = req.body.decision === 'delete';
+      const isUserReport = report.kind === 'users';
+      const deleting = !isUserReport && req.body.decision === 'delete';
+      if (isUserReport && req.body.decision === 'delete')
+        throw new AppError('User accounts cannot be deleted from the report queue.', 400);
       if (deleting && report.kind === 'reviews')
         affectedReview = await Review.findById(report.target)
           .session(session)
@@ -104,7 +186,10 @@ exports.resolve = catchAsync(async (req, res) => {
               content: '[removed]',
               deletedAt: new Date(),
               removedByModeration: true,
-              moderation: { actor: req.user.id, reason: report.reason },
+              moderation: {
+                actor: req.user.id,
+                reason: String(report.reason || '').slice(0, 500),
+              },
             },
             $unset: { rating: 1, reactions: 1 },
           },
@@ -129,11 +214,16 @@ exports.resolve = catchAsync(async (req, res) => {
           });
         }
       }
+      const nextStatus = deleting
+        ? 'deleted'
+        : req.body.decision === 'dismiss'
+          ? 'dismissed'
+          : 'kept';
       await Report.updateMany(
         { kind: report.kind, target: report.target, status: 'pending' },
         {
           $set: {
-            status: deleting ? 'deleted' : 'kept',
+            status: nextStatus,
             resolvedBy: req.user.id,
             resolvedAt: new Date(),
           },
@@ -145,9 +235,13 @@ exports.resolve = catchAsync(async (req, res) => {
           {
             administrator: req.user.id,
             targetUser: report.author,
-            targetContent: report.target,
-            action: deleting ? 'report.deleted' : 'report.kept',
-            reason: report.reason,
+            targetContent: isUserReport ? undefined : report.target,
+            action: deleting
+              ? 'report.deleted'
+              : req.body.decision === 'dismiss'
+                ? 'report.dismissed'
+                : 'report.kept',
+            reason: String(report.reason || '').slice(0, 500),
           },
         ],
         { session },
@@ -169,19 +263,24 @@ exports.resolve = catchAsync(async (req, res) => {
 });
 exports.notifications = catchAsync(async (req, res) => {
   const page = Math.max(1, Math.min(10000, parseInt(req.query.page, 10) || 1));
+  const isStaff = ['moderator', 'admin', 'owner'].includes(req.user.role);
+  const filter = {
+    recipient: req.user.id,
+    ...(isStaff ? {} : { type: { $ne: 'report' } }),
+  };
   const [items, unread, unseen] = await Promise.all([
-    Notification.find({ recipient: req.user.id })
+    Notification.find(filter)
       .sort({ createdAt: -1, _id: -1 })
       .skip((page - 1) * 30)
       .limit(31)
       .populate('actor', 'firstName lastName username avatar.url')
       .lean(),
     Notification.countDocuments({
-      recipient: req.user.id,
+      ...filter,
       readAt: { $exists: false },
     }),
     Notification.countDocuments({
-      recipient: req.user.id,
+      ...filter,
       seenAt: { $exists: false },
     }),
   ]);

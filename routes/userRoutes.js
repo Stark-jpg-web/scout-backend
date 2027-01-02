@@ -75,6 +75,13 @@ router.patch(
   authLimiter,
   admin.role,
 );
+router.patch(
+  '/admin/accounts/:id/badges',
+  authController.protect,
+  authController.restrictTo('admin', 'owner'),
+  profile.writeLimiter,
+  admin.updateBadge,
+);
 router.post('/login', authLimiter, authController.login);
 router.post('/signup', authLimiter, authController.signUp);
 router.post(

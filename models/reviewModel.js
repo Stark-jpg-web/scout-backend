@@ -35,7 +35,7 @@ const reviewSchema = new mongoose.Schema(
     },
     content: {
       type: String,
-      required: [true, 'Review content cannot be empty'],
+      default: '',
       trim: true,
     },
     containsSpoilers: {

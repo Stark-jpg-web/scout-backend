@@ -13,6 +13,7 @@ test('mailbox proof gates account lookup and signup, preserves profiles and reje
     consume: AccountAccess.findOneAndDelete,
     remove: AccountAccess.deleteOne,
     exists: User.exists,
+    findOne: User.findOne,
     userCreate: User.create,
     transport: nodemailer.createTransport,
   };
@@ -39,6 +40,24 @@ test('mailbox proof gates account lookup and signup, preserves profiles and reje
   User.exists = async (query) => {
     lookupCalls += 1;
     return query.email && registered ? { _id: 'existing' } : null;
+  };
+  User.findOne = (query) => {
+    lookupCalls += 1;
+    const found =
+      query.email && registered
+        ? {
+            _id: '64a000000000000000000001',
+            email: query.email,
+            username: 'alex_reader',
+            sessionVersion: 0,
+            active: true,
+            emailVerifiedAt: new Date(),
+            save: async () => {},
+          }
+        : null;
+    return {
+      select: async () => found,
+    };
   };
   User.create = async (data) => {
     createdUser = data;
@@ -128,9 +147,13 @@ test('mailbox proof gates account lookup and signup, preserves profiles and reje
     response = await post('/access', { email: 'reader@example.com' });
     assert.deepEqual(await response.json(), generic);
     response = await post('/access/verify', { token: takeToken() });
-    const existing = (await response.json()).data;
-    assert.equal(existing.next, 'password');
+    const existingBody = await response.json();
+    const existing = existingBody.data;
+    assert.equal(existing.next, 'authenticated');
     assert.equal(existing.signupTicket, undefined);
+    assert.ok(existingBody.token);
+    assert.match(response.headers.get('set-cookie'), /HttpOnly/);
+    assert.equal(existing.user.password, undefined);
     registered = false;
     await post('/access', { email: 'reader@example.com' });
     const expired = takeToken();
@@ -149,6 +172,7 @@ test('mailbox proof gates account lookup and signup, preserves profiles and reje
     AccountAccess.findOneAndDelete = originals.consume;
     AccountAccess.deleteOne = originals.remove;
     User.exists = originals.exists;
+    User.findOne = originals.findOne;
     User.create = originals.userCreate;
     nodemailer.createTransport = originals.transport;
     if (oldSecret === undefined) delete process.env.JWT_SECRET;
