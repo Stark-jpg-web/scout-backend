@@ -212,6 +212,13 @@ function buildActivity(items, limit = 20) {
         at: item.watchlistAt || fallback,
       });
     }
+    if (item.isWatched) {
+      events.push({
+        ...base,
+        action: 'watched',
+        at: item.watchedAt || fallback,
+      });
+    }
   });
   return events
     .filter((event) => event.at)
@@ -400,6 +407,7 @@ exports.activity = catchAsync(async (req, res) => {
       'watchlistAt',
       user.preferences?.watchlistPrivacy || 'only_me',
     ],
+    ['watched', { isWatched: true }, 'watchedAt', 'only_me'],
   ].filter(
     ([kind, , , audience]) =>
       (!req.query.kind || req.query.kind === kind) &&
