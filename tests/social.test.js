@@ -21,8 +21,10 @@ const chain = (value) => ({
 });
 const invoke = (fn, req) =>
   new Promise((resolve, reject) => fn(req, { json: resolve }, reject));
-test('audiences preserve legacy friends and respect approved followers and blocks', async () => {
+test('audiences require mutual friends and respect approved followers and blocks', async () => {
   assert.equal(canView('friends', { follows: true }), false);
+  assert.equal(canView('friends', { friends: true }), true);
+  assert.equal(canView('friends', { friends: true, blocked: true }), false);
   assert.equal(canView('followers', { follows: false }), false);
   assert.equal(canView('followers', { follows: true }), true);
   assert.equal(canView('public', { blocked: true }), false);
@@ -166,6 +168,9 @@ test('collection preview is limited to six and identifies its owner', async (t) 
   );
   let limit;
   t.mock.method(Library, 'find', () => ({
+    select() {
+      return this;
+    },
     sort() {
       return this;
     },

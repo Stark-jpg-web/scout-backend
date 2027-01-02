@@ -26,11 +26,13 @@ exports.relationship = async (viewer, owner) => {
   };
 };
 exports.canView = (audience, context) =>
-  context.self ||
-  (!context.blocked &&
-    (audience === 'public' ||
-      (audience === 'followers' && context.follows) ||
-      (audience === 'friends' && context.friends)));
+  !!(
+    context.self ||
+    (!context.blocked &&
+      (audience === 'public' ||
+        (audience === 'followers' && context.follows) ||
+        (audience === 'friends' && context.friends)))
+  );
 exports.blockedIds = async (viewer) => {
   if (!viewer) return [];
   const records = await Block.find({

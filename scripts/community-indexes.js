@@ -6,6 +6,9 @@ async function main() {
   await require('../models/notificationModel').createIndexes();
   await require('../models/followModel').createIndexes();
   await require('../models/blockModel').createIndexes();
+  await require('../models/conversationModel').createIndexes();
+  await require('../models/messageModel').createIndexes();
+  await require('../models/realtimeOutboxModel').createIndexes();
   console.log('Community indexes ready');
 }
 main()

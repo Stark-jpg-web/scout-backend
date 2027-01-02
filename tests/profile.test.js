@@ -25,6 +25,9 @@ test('public profile activity respects privacy without querying a private librar
     }),
   }));
   const findLibrary = t.mock.method(Library, 'find', () => ({
+    select() {
+      return this;
+    },
     sort: () => ({
       limit(value) {
         assert.equal(value, 36);
@@ -62,6 +65,8 @@ test('public profile activity respects privacy without querying a private librar
   activityPrivacy = 'public';
   favoritesPrivacy = 'friends';
   watchlistPrivacy = 'friends';
+  assert.deepEqual((await fetchProfile()).activity, []);
+  favoritesPrivacy = 'public';
   assert.equal((await fetchProfile()).activity[0].mediaId, 42);
 });
 
@@ -274,8 +279,8 @@ test('profile API enforces ownership, saves sections, reads real statistics and 
       watchlist: 0,
       rated: 1,
       activityPrivacy: 'public',
-      favoritesPrivacy: 'public',
-      watchlistPrivacy: 'public',
+      favoritesPrivacy: 'only_me',
+      watchlistPrivacy: 'only_me',
       activity: [],
       recent: [
         {

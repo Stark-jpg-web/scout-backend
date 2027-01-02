@@ -4,14 +4,23 @@ const Notification = require('../models/notificationModel');
 const Review = require('../models/reviewModel');
 const Reply = require('../models/replyModel');
 const User = require('../models/userModel');
+const Message = require('../models/messageModel');
+const Conversation = require('../models/conversationModel');
+const realtime = require('../utils/ablyRealtime');
 const Audit = require('../models/adminAuditModel');
 const { notify } = require('../utils/notifications');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
 const valid = (id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id);
-const models = { reviews: Review, replies: Reply, users: User };
+const models = {
+  reviews: Review,
+  replies: Reply,
+  users: User,
+  messages: Message,
+};
 const model = (kind) => models[kind] || null;
 const REPORT_CATEGORIES = {
+  messages: ['harassment', 'hate_speech', 'spam', 'other'],
   reviews: [
     'spoilers',
     'harassment',
@@ -61,7 +70,16 @@ const target = async (kind, id, session) => {
 exports.report = catchAsync(async (req, res) => {
   const kind = req.params.kind;
   const doc = await target(kind, req.params.id);
-  const author = kind === 'users' ? doc._id : doc.user?._id || doc.user;
+  if (
+    kind === 'messages' &&
+    !(await Conversation.exists({
+      _id: doc.conversation,
+      participants: req.user.id,
+    }))
+  )
+    throw new AppError('Message unavailable', 404);
+  const author =
+    kind === 'users' ? doc._id : doc.user?._id || doc.user || doc.sender;
   if (String(author) === req.user.id)
     throw new AppError(
       kind === 'users'
@@ -99,7 +117,14 @@ exports.report = catchAsync(async (req, res) => {
 
   const record = await Report.findOneAndUpdate(
     { kind, target: doc._id, reporter: req.user.id },
-    { $setOnInsert: { author, reason, category: category || undefined, details: details || undefined } },
+    {
+      $setOnInsert: {
+        author,
+        reason,
+        category: category || undefined,
+        details: details || undefined,
+      },
+    },
     { upsert: true, new: true },
   );
   // Report notifications go strictly to active moderators, admins, and owners.
@@ -140,7 +165,7 @@ exports.reports = catchAsync(async (req, res) => {
         .lean();
       return {
         ...report,
-        content: isUser ? '' : doc?.deletedAt ? '' : doc?.content,
+        content: isUser ? '' : doc?.deletedAt ? '' : doc?.content || doc?.body,
         author,
         unavailable: isUser
           ? !author || author.active === false
@@ -159,6 +184,7 @@ exports.resolve = catchAsync(async (req, res) => {
   const session = await mongoose.startSession();
   let count = 0;
   let affectedReview;
+  let affectedConversation;
   try {
     await session.withTransaction(async () => {
       const report = await Report.findById(req.params.id).session(session);
@@ -173,7 +199,22 @@ exports.resolve = catchAsync(async (req, res) => {
       const isUserReport = report.kind === 'users';
       const deleting = !isUserReport && req.body.decision === 'delete';
       if (isUserReport && req.body.decision === 'delete')
-        throw new AppError('User accounts cannot be deleted from the report queue.', 400);
+        throw new AppError(
+          'User accounts cannot be deleted from the report queue.',
+          400,
+        );
+      if (deleting && report.kind === 'messages') {
+        const message = await Message.findById(report.target)
+          .session(session)
+          .lean();
+        affectedConversation =
+          message &&
+          (await Conversation.findById(message.conversation)
+            .session(session)
+            .lean());
+        if (affectedConversation)
+          await realtime.enqueue(affectedConversation.participants, session);
+      }
       if (deleting && report.kind === 'reviews')
         affectedReview = await Review.findById(report.target)
           .session(session)
@@ -183,7 +224,7 @@ exports.resolve = catchAsync(async (req, res) => {
           { _id: report.target, deletedAt: { $exists: false } },
           {
             $set: {
-              content: '[removed]',
+              [report.kind === 'messages' ? 'body' : 'content']: '[removed]',
               deletedAt: new Date(),
               removedByModeration: true,
               moderation: {
@@ -196,6 +237,7 @@ exports.resolve = catchAsync(async (req, res) => {
           { new: true, session },
         );
         if (
+          report.kind !== 'messages' &&
           changed.modifiedCount &&
           String(report.author) !== String(report.reporter)
         ) {
@@ -259,6 +301,10 @@ exports.resolve = catchAsync(async (req, res) => {
       affectedReview.mediaId,
       affectedReview.mediaType,
     );
+  if (affectedConversation)
+    await Promise.allSettled(
+      affectedConversation.participants.map((id) => realtime.flush(id)),
+    );
   res.json({ data: { reportedDeletionCount: count } });
 });
 exports.notifications = catchAsync(async (req, res) => {
@@ -313,6 +359,8 @@ exports.mark = catchAsync(async (req, res) => {
   res.json({ status: 'success' });
 });
 exports.locate = catchAsync(async (req, res) => {
+  if (!['reviews', 'replies'].includes(req.params.kind))
+    throw new AppError('Comment unavailable', 404);
   const doc = await target(req.params.kind, req.params.id);
   const review =
     req.params.kind === 'replies'
