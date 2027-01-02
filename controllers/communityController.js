@@ -13,6 +13,7 @@ const { notify } = require('../utils/notifications');
 const { byKey } = require('../utils/badgeCatalog');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
+
 const valid = (id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id);
 const models = {
   reviews: Review,
@@ -70,7 +71,7 @@ const target = async (kind, id, session) => {
   return doc;
 };
 exports.report = catchAsync(async (req, res) => {
-  const kind = req.params.kind;
+  const { kind } = req.params;
   const doc = await target(kind, req.params.id);
   if (
     kind === 'messages' &&
@@ -142,7 +143,7 @@ exports.report = catchAsync(async (req, res) => {
       notify({
         recipient: user._id,
         actor: req.user.id,
-        key: 'report:' + record._id,
+        key: `report:${record._id}`,
         type: 'report',
         url: '/admin',
       }),
@@ -166,15 +167,15 @@ exports.reports = catchAsync(async (req, res) => {
       const author = await User.findById(report.author)
         .select('firstName username avatar.url +reportedDeletionCount +active')
         .lean();
+      let content = '';
+      if (!isUser) {
+        if (report.kind === 'messages' && report.reportedBody != null)
+          content = report.reportedBody;
+        else if (!doc?.deletedAt) content = doc?.content || doc?.body;
+      }
       return {
         ...report,
-        content: isUser
-          ? ''
-          : report.kind === 'messages' && report.reportedBody != null
-            ? report.reportedBody
-            : doc?.deletedAt
-              ? ''
-              : doc?.content || doc?.body,
+        content,
         author,
         unavailable: isUser
           ? !author || author.active === false
@@ -288,18 +289,16 @@ exports.resolve = catchAsync(async (req, res) => {
           await notify({
             recipient: report.author,
             actor: req.user.id,
-            key: 'removed:' + report.kind + ':' + report.target,
+            key: `removed:${report.kind}:${report.target}`,
             type: 'moderation',
             url: '/profile?tab=activity',
             session,
           });
         }
       }
-      const nextStatus = deleting
-        ? 'deleted'
-        : req.body.decision === 'dismiss'
-          ? 'dismissed'
-          : 'kept';
+      let nextStatus = 'kept';
+      if (deleting) nextStatus = 'deleted';
+      else if (req.body.decision === 'dismiss') nextStatus = 'dismissed';
       await Report.updateMany(
         { kind: report.kind, target: report.target, status: 'pending' },
         {
@@ -317,11 +316,7 @@ exports.resolve = catchAsync(async (req, res) => {
             administrator: req.user.id,
             targetUser: report.author,
             targetContent: isUserReport ? undefined : report.target,
-            action: deleting
-              ? 'report.deleted'
-              : req.body.decision === 'dismiss'
-                ? 'report.dismissed'
-                : 'report.kept',
+            action: `report.${nextStatus}`,
             reason: String(report.reason || '').slice(0, 500),
           },
         ],
@@ -394,7 +389,7 @@ exports.notifications = catchAsync(async (req, res) => {
 exports.mark = catchAsync(async (req, res) => {
   if (!['seen', 'read'].includes(req.body?.state))
     throw new AppError('Invalid state', 400);
-  const ids = req.body.ids;
+  const { ids } = req.body;
   if (!Array.isArray(ids) || ids.length > 100 || !ids.every(valid))
     throw new AppError('Invalid notifications', 400);
   const field = req.body.state === 'read' ? 'readAt' : 'seenAt';

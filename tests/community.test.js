@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const mongoose = require('mongoose');
+const Block = require('../models/blockModel');
 const Review = require('../models/reviewModel');
 const Reply = require('../models/replyModel');
 const Report = require('../models/reportModel');
@@ -8,11 +9,12 @@ const User = require('../models/userModel');
 const Notification = require('../models/notificationModel');
 const Audit = require('../models/adminAuditModel');
 const controller = require('../controllers/communityController');
-const id = '64a000000000000000000001',
-  author = '64a000000000000000000002',
-  reporter = '64a000000000000000000003';
+
+const id = '64a000000000000000000001';
+const author = '64a000000000000000000002';
+const reporter = '64a000000000000000000003';
 function invoke(handler, req) {
-  return new Promise((resolve, reject) =>
+  return new Promise((resolve, reject) => {
     handler(
       req,
       {
@@ -22,8 +24,8 @@ function invoke(handler, req) {
         },
       },
       reject,
-    ),
-  );
+    );
+  });
 }
 test('comments accept more than 2000 characters and still require content', () => {
   const review = new Review({
@@ -44,12 +46,12 @@ test('comments accept more than 2000 characters and still require content', () =
   );
 });
 test('a repeated report deletion increments the author once and resolves all pending reports', async (t) => {
-  t.mock.method(require('../models/blockModel'), 'exists', () => ({
+  t.mock.method(Block, 'exists', () => ({
     session: async () => false,
   }));
-  let count = 0,
-    status = 'pending',
-    deleted = false;
+  let count = 0;
+  let status = 'pending';
+  let deleted = false;
   t.mock.method(mongoose, 'startSession', async () => ({
     withTransaction: async (f) => f(),
     endSession: async () => {},
@@ -70,7 +72,7 @@ test('a repeated report deletion increments the author once and resolves all pen
     return { modifiedCount: changed ? 1 : 0 };
   });
   t.mock.method(User, 'updateOne', async () => {
-    count++;
+    count += 1;
   });
   t.mock.method(User, 'findById', () => ({
     select() {
@@ -80,7 +82,7 @@ test('a repeated report deletion increments the author once and resolves all pen
   }));
   t.mock.method(Notification, 'updateOne', async () => {});
   t.mock.method(Report, 'updateMany', async (_, update) => {
-    status = update.$set.status;
+    ({ status } = update.$set);
   });
   t.mock.method(Audit, 'create', async () => []);
   const req = {
@@ -115,7 +117,7 @@ test('keeping a report does not increment deletions', async (t) => {
     }),
   }));
   t.mock.method(User, 'updateOne', async () => {
-    writes++;
+    writes += 1;
   });
   t.mock.method(User, 'findById', () => ({
     select() {
@@ -133,7 +135,8 @@ test('keeping a report does not increment deletions', async (t) => {
   assert.equal(writes, 0);
 });
 test('notification read updates only the authenticated recipient and supplied IDs', async (t) => {
-  let match, update;
+  let match;
+  let update;
   t.mock.method(Notification, 'updateMany', async (a, b) => {
     match = a;
     update = b;

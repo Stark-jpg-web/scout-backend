@@ -1,4 +1,6 @@
 const mongoose = require('mongoose');
+const Review = require('../models/reviewModel');
+const Library = require('../models/libraryModel');
 const User = require('../models/userModel');
 const Follow = require('../models/followModel');
 const Block = require('../models/blockModel');
@@ -8,6 +10,7 @@ const access = require('../utils/socialAccess');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
 const { publicBadge } = require('../utils/badgeCatalog');
+
 const valid = (id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id);
 const countActive = async (filter, other) => {
   const rows = await Follow.aggregate([
@@ -66,7 +69,7 @@ exports.summary = catchAsync(async (req, res) => {
   });
 });
 exports.list = catchAsync(async (req, res) => {
-  const id = req.params.id;
+  const { id } = req.params;
   if (!valid(id) || !['followers', 'following'].includes(req.params.kind))
     throw new AppError('List unavailable', 404);
   const owner = await User.findById(id).select('preferences').lean();
@@ -74,13 +77,13 @@ exports.list = catchAsync(async (req, res) => {
   const context = await access.relationship(req.viewerId, id);
   if (
     !access.canView(
-      owner.preferences?.[req.params.kind + 'Privacy'] || 'public',
+      owner.preferences?.[`${req.params.kind}Privacy`] || 'public',
       context,
     )
   )
     throw new AppError('This list is private', 403);
-  const followers = req.params.kind === 'followers',
-    current = page(req);
+  const followers = req.params.kind === 'followers';
+  const current = page(req);
   const records = await Follow.find({
     [followers ? 'following' : 'follower']: id,
     status: 'accepted',
@@ -103,9 +106,9 @@ exports.list = catchAsync(async (req, res) => {
   });
 });
 exports.manage = catchAsync(async (req, res) => {
-  const id = req.params.id,
-    actor = req.user.id,
-    action = req.params.action;
+  const { id } = req.params;
+  const actor = req.user.id;
+  const { action } = req.params;
   if (
     !valid(id) ||
     id === actor ||
@@ -126,7 +129,10 @@ exports.manage = catchAsync(async (req, res) => {
   try {
     await session.withTransaction(async () => {
       // Serialize concurrent relationship, block, and privacy writes involving either account.
+      // MongoDB transactions must not run operations in parallel.
+      // eslint-disable-next-line no-restricted-syntax
       for (const userId of [id, actor].sort()) {
+        // eslint-disable-next-line no-await-in-loop
         const result = await User.updateOne(
           { _id: userId, active: { $ne: false } },
           { $inc: { socialVersion: 1 } },
@@ -167,7 +173,7 @@ exports.manage = catchAsync(async (req, res) => {
       if (action === 'unfollow' || action === 'cancel') {
         await Notification.deleteMany({
           recipient: id,
-          key: { $regex: '^follow-request:' + actor + ':' },
+          key: { $regex: `^follow-request:${actor}:` },
         }).session(session);
         await Follow.deleteOne({
           follower: actor,
@@ -186,7 +192,7 @@ exports.manage = catchAsync(async (req, res) => {
         }).session(session);
         await Notification.deleteMany({
           recipient: actor,
-          key: { $regex: '^follow-request:' + id + ':' },
+          key: { $regex: `^follow-request:${id}:` },
         }).session(session);
         return;
       }
@@ -209,14 +215,14 @@ exports.manage = catchAsync(async (req, res) => {
           await notify({
             recipient: id,
             actor,
-            key: 'follow-approved:' + edge._id,
+            key: `follow-approved:${edge._id}`,
             type: 'follow_approved',
-            url: '/u/' + actor,
+            url: `/u/${actor}`,
             session,
           });
         await Notification.deleteMany({
           recipient: actor,
-          key: { $regex: '^follow-request:' + id + ':' },
+          key: { $regex: `^follow-request:${id}:` },
         }).session(session);
         state = 'accepted';
         return;
@@ -239,13 +245,11 @@ exports.manage = catchAsync(async (req, res) => {
         await notify({
           recipient: id,
           actor,
-          key:
-            (state === 'pending' ? 'follow-request:' : 'follow:') +
-            actor +
-            ':' +
-            edge._id,
+          key: `${
+            (state === 'pending' ? 'follow-request:' : 'follow:') + actor
+          }:${edge._id}`,
           type: state === 'pending' ? 'follow_request' : 'follow',
-          url: state === 'pending' ? '/profile?tab=privacy' : '/u/' + actor,
+          url: state === 'pending' ? '/profile?tab=privacy' : `/u/${actor}`,
           session,
         });
     });
@@ -255,13 +259,13 @@ exports.manage = catchAsync(async (req, res) => {
   res.json({ data: { status: state } });
 });
 exports.requests = catchAsync(async (req, res) => {
-  const current = page(req),
-    items = await Follow.find({ following: req.user.id, status: 'pending' })
-      .sort({ _id: -1 })
-      .skip((current - 1) * 20)
-      .limit(21)
-      .populate('follower', brief)
-      .lean();
+  const current = page(req);
+  const items = await Follow.find({ following: req.user.id, status: 'pending' })
+    .sort({ _id: -1 })
+    .skip((current - 1) * 20)
+    .limit(21)
+    .populate('follower', brief)
+    .lean();
   res.json({
     data: {
       users: items
@@ -274,13 +278,13 @@ exports.requests = catchAsync(async (req, res) => {
   });
 });
 exports.blocks = catchAsync(async (req, res) => {
-  const current = page(req),
-    items = await Block.find({ blocker: req.user.id })
-      .sort({ _id: -1 })
-      .skip((current - 1) * 20)
-      .limit(21)
-      .populate('blocked', brief)
-      .lean();
+  const current = page(req);
+  const items = await Block.find({ blocker: req.user.id })
+    .sort({ _id: -1 })
+    .skip((current - 1) * 20)
+    .limit(21)
+    .populate('blocked', brief)
+    .lean();
   res.json({
     data: {
       users: items
@@ -294,8 +298,7 @@ exports.blocks = catchAsync(async (req, res) => {
 });
 
 exports.collection = catchAsync(async (req, res) => {
-  const Library = require('../models/libraryModel');
-  const kind = req.params.kind;
+  const { kind } = req.params;
   if (!['favorites', 'watchlist', 'rated'].includes(kind))
     throw new AppError('Collection unavailable', 404);
   const name = req.params.username;
@@ -311,14 +314,14 @@ exports.collection = catchAsync(async (req, res) => {
   if (
     !access.canView(
       owner.preferences?.[
-        kind === 'rated' ? 'activityPrivacy' : kind + 'Privacy'
+        kind === 'rated' ? 'activityPrivacy' : `${kind}Privacy`
       ] || (kind === 'rated' ? 'public' : 'only_me'),
       context,
     )
   )
     throw new AppError('This collection is private', 403);
-  const current = page(req),
-    limit = Number(req.query.limit) === 6 ? 6 : 24;
+  const current = page(req);
+  const limit = Number(req.query.limit) === 6 ? 6 : 24;
   const filter = {
     user: owner._id,
     ...(kind === 'rated'
@@ -332,8 +335,9 @@ exports.collection = catchAsync(async (req, res) => {
     filter.mediaType = req.query.type;
   const docs = await Library.find(filter)
     .select(
-      'mediaId mediaType title posterPath releaseDate genreIds voteAverage' +
-        (kind === 'rated' ? ' userRating ratedAt updatedAt' : ''),
+      `mediaId mediaType title posterPath releaseDate genreIds voteAverage${
+        kind === 'rated' ? ' userRating ratedAt updatedAt' : ''
+      }`,
     )
     .sort(
       kind === 'rated' ? { ratedAt: -1, _id: -1 } : { updatedAt: -1, _id: -1 },
@@ -345,7 +349,7 @@ exports.collection = catchAsync(async (req, res) => {
   // Join only the owner's live top-level comments for this page of titles.
   const comments =
     kind === 'rated' && items.length
-      ? await require('../models/reviewModel').aggregate([
+      ? await Review.aggregate([
           {
             $match: {
               user: owner._id,
@@ -423,12 +427,19 @@ exports.search = catchAsync(async (req, res) => {
   const blocked = await access.blockedIds(req.viewerId);
   const filter = {
     active: { $ne: false },
-    $or: [{ username: pattern }, { firstName: pattern }, { lastName: pattern }, { name: pattern }],
+    $or: [
+      { username: pattern },
+      { firstName: pattern },
+      { lastName: pattern },
+      { name: pattern },
+    ],
     ...(blocked.length ? { _id: { $nin: blocked } } : {}),
   };
   const [docs, total] = await Promise.all([
     User.find(filter)
-      .select('username name firstName lastName avatar.url badges equippedBadge role')
+      .select(
+        'username name firstName lastName avatar.url badges equippedBadge role',
+      )
       .sort({ username: 1, _id: 1 })
       .skip((current - 1) * limit)
       .limit(limit + 1)

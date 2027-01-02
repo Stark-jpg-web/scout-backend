@@ -1,5 +1,9 @@
 /* eslint-disable no-restricted-syntax, no-await-in-loop -- Bound batches serialize external cleanup and make retries safe. */
 const crypto = require('crypto');
+const CustomList = require('../models/customListModel');
+const Report = require('../models/reportModel');
+const Message = require('../models/messageModel');
+const RealtimeOutbox = require('../models/realtimeOutboxModel');
 const User = require('../models/userModel');
 const Library = require('../models/libraryModel');
 const Review = require('../models/reviewModel');
@@ -29,16 +33,16 @@ module.exports = async () => {
     });
     await Promise.all([
       Library.deleteMany({ user: user._id }),
-      require('../models/customListModel').deleteMany({ owner: user._id }),
-      require('../models/reportModel').updateMany(
+      CustomList.deleteMany({ owner: user._id }),
+      Report.updateMany(
         { kind: 'messages', author: user._id },
         { $unset: { reportedBody: 1 } },
       ),
-      require('../models/messageModel').updateMany(
+      Message.updateMany(
         { sender: user._id },
         { $set: { body: '[removed]', deletedAt: new Date() } },
       ),
-      require('../models/realtimeOutboxModel').deleteMany({
+      RealtimeOutbox.deleteMany({
         recipient: user._id,
       }),
       Access.deleteMany({ email: user.email }),

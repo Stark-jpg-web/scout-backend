@@ -10,6 +10,7 @@ const Report = require('../models/reportModel');
 const Follow = require('../models/followModel');
 const Block = require('../models/blockModel');
 const Outbox = require('../models/realtimeOutboxModel');
+
 async function main() {
   const uri = process.env.MESSAGING_TEST_DATABASE;
   if (!uri || !/^mongodb:\/\/(127\.0\.0\.1|localhost):/.test(uri))
@@ -18,8 +19,7 @@ async function main() {
     );
   process.env.JWT_SECRET = 'messaging-local-integration-secret';
   delete process.env.ABLY_API_KEY;
-  const dbName =
-    'scout_messaging_test_' + crypto.randomBytes(8).toString('hex');
+  const dbName = `scout_messaging_test_${crypto.randomBytes(8).toString('hex')}`;
   await mongoose.connect(uri, { dbName });
   let server;
   try {
@@ -34,7 +34,7 @@ async function main() {
         firstName: username,
         name: username,
         username,
-        email: username + '@example.com',
+        email: `${username}@example.com`,
         active: true,
         role: index === 3 ? 'moderator' : 'user',
         sessionVersion: 0,
@@ -42,10 +42,14 @@ async function main() {
     );
     await User.collection.insertMany(people);
     const [alice, bob, outsider, moderator] = people;
+    // Load app after configuring the isolated test environment.
+    // eslint-disable-next-line global-require
     server = require('../app').listen(0, '127.0.0.1');
-    await new Promise((resolve) => server.once('listening', resolve));
+    await new Promise((resolve) => {
+      server.once('listening', resolve);
+    });
     const origin = `http://127.0.0.1:${server.address().port}/api/v1`;
-    async function request(path, user, method = 'GET', body) {
+    const request = async (path, user, method = 'GET', body = undefined) => {
       const token =
         user &&
         jwt.sign(
@@ -57,12 +61,12 @@ async function main() {
         method,
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: 'Bearer ' + token } : {}),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
       return { ...(await response.json()), status: response.status };
-    }
+    };
     const send = (sender, recipient, clientId, text = 'A private message') =>
       request('/messaging/send', sender, 'POST', {
         recipient: String(recipient._id),
@@ -112,7 +116,7 @@ async function main() {
     );
     const concurrent = await Promise.all(
       Array.from({ length: 6 }, (_, i) =>
-        send(i % 2 ? bob : alice, i % 2 ? alice : bob, 'parallel-message-' + i),
+        send(i % 2 ? bob : alice, i % 2 ? alice : bob, `parallel-message-${i}`),
       ),
     );
     assert.ok(
@@ -152,10 +156,10 @@ async function main() {
       }),
     );
     assert.equal(
-      (await request('/community/locate/messages/' + messages[0]._id)).status,
+      (await request(`/community/locate/messages/${messages[0]._id}`)).status,
       404,
     );
-    const reportPath = '/community/reports/messages/' + messages[0]._id;
+    const reportPath = `/community/reports/messages/${messages[0]._id}`;
     assert.equal(
       (await request(reportPath, outsider, 'POST', { reason: 'Outsider' }))
         .status,
@@ -175,7 +179,7 @@ async function main() {
     assert.equal(
       (
         await request(
-          '/community/reports/' + queue.data.reports[0]._id,
+          `/community/reports/${queue.data.reports[0]._id}`,
           moderator,
           'PATCH',
           { decision: 'delete' },
@@ -190,7 +194,7 @@ async function main() {
       0,
     );
     assert.equal(
-      (await request('/social/' + alice._id + '/block', bob, 'POST')).status,
+      (await request(`/social/${alice._id}/block`, bob, 'POST')).status,
       200,
     );
     assert.equal((await send(alice, bob, 'after-block-key')).status, 403);
@@ -198,7 +202,7 @@ async function main() {
       (await request(`/messaging/${id}/messages`, alice)).data.blocked,
       true,
     );
-    await request('/social/' + alice._id + '/unblock', bob, 'POST');
+    await request(`/social/${alice._id}/unblock`, bob, 'POST');
     await User.updateOne(
       { _id: bob._id },
       { $set: { 'preferences.messagesFrom': 'nobody' } },
@@ -216,7 +220,10 @@ async function main() {
       'PASS local replica set: authentication, concurrent retry deduplication, request approval, ordered concurrent sends, receipt races, report authorization/removal, unchanged comment counts, blocks, privacy changes, mutual follows and offline history.',
     );
   } finally {
-    if (server) await new Promise((resolve) => server.close(resolve));
+    if (server)
+      await new Promise((resolve) => {
+        server.close(resolve);
+      });
     await mongoose.connection.dropDatabase();
     await mongoose.disconnect();
   }

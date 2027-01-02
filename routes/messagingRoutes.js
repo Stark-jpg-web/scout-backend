@@ -53,6 +53,7 @@ router
     require('../controllers/profileController').writeLimiter,
     c.mutateMessage,
   );
+
 router.post('/:id/decision', c.decide);
 router.post('/:id/receipt', c.receipt);
 module.exports = router;

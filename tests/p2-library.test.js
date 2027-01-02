@@ -1,6 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const mongoose = require('mongoose');
 const app = require('../app');
+const libraryController = require('../controllers/libraryController');
 const {
   pickSnapshot,
   parseMediaTarget,
@@ -195,4 +197,97 @@ test('library and rating routes require authentication', async () => {
   } finally {
     server.close();
   }
+});
+
+test('compact membership reads use a scoped cursor and never fetch poster data', async (t) => {
+  const Library = mongoose.model('Library');
+  const { getLibrary } = libraryController;
+  const user = '64a000000000000000000001';
+  const cursor = '64a000000000000000000002';
+  const rows = Array.from({ length: 501 }, (_, index) => ({
+    _id: String(index).padStart(24, '0'),
+    mediaId: index + 1001,
+    mediaType: 'movie',
+  }));
+  t.mock.method(Library, 'find', (filter) => {
+    assert.deepEqual(filter, { user, _id: { $gt: cursor } });
+    return {
+      select(fields) {
+        assert.ok(!fields.includes('posterPath'));
+        return this;
+      },
+      sort(order) {
+        assert.deepEqual(order, { _id: 1 });
+        return this;
+      },
+      limit(n) {
+        assert.equal(n, 501);
+        return this;
+      },
+      lean: async () => rows,
+    };
+  });
+  const result = await new Promise((resolve, reject) => {
+    getLibrary(
+      { user: { id: user }, query: { view: 'membership', cursor } },
+      { json: resolve },
+      reject,
+    );
+  });
+  assert.equal(result.data.library.length, 500);
+  assert.equal(result.data.hasMore, true);
+  assert.equal(result.data.nextCursor, rows[499]._id);
+});
+
+test('collection cards filter and sort at the database before paginating', async (t) => {
+  const Library = mongoose.model('Library');
+  const { getLibrary } = libraryController;
+  const user = '64a000000000000000000001';
+  t.mock.method(Library, 'find', (filter) => {
+    assert.equal(filter.user, user);
+    assert.equal(filter.isFavorite, true);
+    assert.equal(filter.mediaType, 'tv');
+    assert.deepEqual(filter.genreIds, { $in: [18] });
+    assert.ok(filter.title.test('A [title]'));
+    return {
+      select() {
+        return this;
+      },
+      sort(order) {
+        assert.deepEqual(order, { voteAverage: -1, _id: -1 });
+        return this;
+      },
+      skip(n) {
+        assert.equal(n, 48);
+        return this;
+      },
+      limit(n) {
+        assert.equal(n, 25);
+        return this;
+      },
+      lean: async () =>
+        Array.from({ length: 25 }, (_, i) => ({ mediaId: i + 1001 })),
+    };
+  });
+  const result = await new Promise((resolve, reject) => {
+    getLibrary(
+      {
+        user: { id: user },
+        query: {
+          view: 'cards',
+          filter: 'favorites',
+          type: 'tv',
+          genres: '18',
+          search: '[title]',
+          page: '3',
+          sort: 'rating_desc',
+        },
+      },
+      { json: resolve },
+      reject,
+    );
+  });
+  assert.equal(result.data.library.length, 24);
+  assert.equal(result.data.hasMore, true);
+  assert.equal(result.data.page, 3);
 });

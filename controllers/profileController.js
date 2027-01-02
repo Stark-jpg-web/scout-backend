@@ -2,6 +2,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const { rateLimit } = require('express-rate-limit');
 const sharp = require('sharp');
+const social = require('../utils/socialAccess');
 const avatarStorage = require('../utils/avatarStorage');
 const User = require('../models/userModel');
 const Library = require('../models/libraryModel');
@@ -389,11 +390,8 @@ exports.publicProfile = catchAsync(async (req, res) => {
         },
       ])
     : [];
-  const socialContext = await require('../utils/socialAccess').relationship(
-    req.viewerId,
-    user._id,
-  );
-  const { canView } = require('../utils/socialAccess');
+  const socialContext = await social.relationship(req.viewerId, user._id);
+  const { canView } = social;
   const canShowActivity = canView(activityPrivacy, socialContext);
   const canShowFavorites = canView(favoritesPrivacy, socialContext);
   const canShowWatchlist = canView(watchlistPrivacy, socialContext);
@@ -466,7 +464,6 @@ exports.activity = catchAsync(async (req, res) => {
     .select('preferences')
     .lean();
   if (!user) throw new AppError('Account unavailable', 404);
-  const social = require('../utils/socialAccess');
   const context = await social.relationship(viewer, user._id);
   if (!social.canView(user.preferences?.activityPrivacy || 'public', context))
     throw new AppError('Activity unavailable', 404);

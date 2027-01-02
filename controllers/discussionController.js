@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
+const Report = require('../models/reportModel');
 const Review = require('../models/reviewModel');
 const Reply = require('../models/replyModel');
 const Library = require('../models/libraryModel');
@@ -307,12 +308,10 @@ exports.saveReview = catchAsync(async (req, res) => {
       throw new AppError('Your review was removed by moderation.', 403);
     throw err;
   }
-  res
-    .status(200)
-    .json({
-      status: 'success',
-      data: { comment: serialize(doc, req.user.id) },
-    });
+  res.status(200).json({
+    status: 'success',
+    data: { comment: serialize(doc, req.user.id) },
+  });
 });
 exports.replies = catchAsync(async (req, res) => {
   if (
@@ -517,7 +516,7 @@ exports.remove = catchAsync(async (req, res, next) => {
     throw new AppError('You can only remove your own comments.', 403);
   const reason = isModeration ? moderationReason(req.body?.reason) : undefined;
   if (isModeration) {
-    const report = await require('../models/reportModel').findOne({
+    const report = await Report.findOne({
       kind: req.params.kind,
       target: doc._id,
       status: 'pending',
@@ -525,6 +524,8 @@ exports.remove = catchAsync(async (req, res, next) => {
     if (report) {
       req.params.id = String(report._id);
       req.body = { ...req.body, decision: 'delete' };
+      // Lazy import avoids the circular controller dependency.
+      // eslint-disable-next-line global-require
       return require('./communityController').resolve(req, res, next);
     }
   }

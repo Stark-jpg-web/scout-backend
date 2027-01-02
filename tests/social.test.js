@@ -1,14 +1,16 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const mongoose = require('mongoose');
+const Library = require('../models/libraryModel');
 const Follow = require('../models/followModel');
 const Block = require('../models/blockModel');
 const User = require('../models/userModel');
 const Notification = require('../models/notificationModel');
 const social = require('../controllers/socialController');
 const { canView, relationship } = require('../utils/socialAccess');
-const actor = '64a000000000000000000001',
-  owner = '64a000000000000000000002';
+
+const actor = '64a000000000000000000001';
+const owner = '64a000000000000000000002';
 const chain = (value) => ({
   session() {
     return this;
@@ -20,7 +22,9 @@ const chain = (value) => ({
   then: (resolve, reject) => Promise.resolve(value).then(resolve, reject),
 });
 const invoke = (fn, req) =>
-  new Promise((resolve, reject) => fn(req, { json: resolve }, reject));
+  new Promise((resolve, reject) => {
+    fn(req, { json: resolve }, reject);
+  });
 test('audiences require mutual friends and respect approved followers and blocks', async () => {
   assert.equal(canView('friends', { follows: true }), false);
   assert.equal(canView('friends', { friends: true }), true);
@@ -31,10 +35,10 @@ test('audiences require mutual friends and respect approved followers and blocks
   assert.equal(canView('only_me', { self: true }), true);
   assert.equal((await relationship(undefined, undefined)).self, false);
 });
-for (const mode of ['everyone', 'approval'])
-  test('follow mode ' + mode + ' and duplicate submission', async (t) => {
-    let edge,
-      notices = 0;
+['everyone', 'approval'].forEach((mode) => {
+  test(`follow mode ${mode} and duplicate submission`, async (t) => {
+    let edge;
+    let notices = 0;
     t.mock.method(mongoose, 'startSession', async () => ({
       withTransaction: async (fn) => fn(),
       endSession: async () => {},
@@ -50,14 +54,14 @@ for (const mode of ['everyone', 'approval'])
       return [edge];
     });
     t.mock.method(Notification, 'updateOne', async () => {
-      notices++;
+      notices += 1;
     });
     const request = {
       params: { id: owner, action: 'follow' },
       user: { id: actor },
     };
-    const first = await invoke(social.manage, request),
-      second = await invoke(social.manage, request);
+    const first = await invoke(social.manage, request);
+    const second = await invoke(social.manage, request);
     assert.equal(
       first.data.status,
       mode === 'approval' ? 'pending' : 'accepted',
@@ -65,8 +69,10 @@ for (const mode of ['everyone', 'approval'])
     assert.equal(second.data.status, first.data.status);
     assert.equal(notices, 1);
   });
+});
 test('blocking removes both directions and notifications in a transaction', async (t) => {
-  let deletion, block;
+  let deletion;
+  let block;
   t.mock.method(mongoose, 'startSession', async () => ({
     withTransaction: async (fn) => fn(),
     endSession: async () => {},
@@ -157,7 +163,6 @@ test('legacy friends collections stay private for an unrelated guest', async (t)
   );
 });
 test('collection preview is limited to six and identifies its owner', async (t) => {
-  const Library = require('../models/libraryModel');
   t.mock.method(User, 'findOne', () =>
     chain({
       _id: owner,
@@ -185,7 +190,7 @@ test('collection preview is limited to six and identifies its owner', async (t) 
       Array.from({ length: 7 }, (_, i) => ({
         mediaId: i,
         mediaType: 'movie',
-        title: 'Film ' + i,
+        title: `Film ${i}`,
       })),
   }));
   const result = await invoke(social.collection, {

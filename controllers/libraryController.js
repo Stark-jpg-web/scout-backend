@@ -282,6 +282,71 @@ exports.getLibrary = catchAsync(async (req, res, next) => {
     if (term) filter.title = new RegExp(escapeRegex(term), 'i');
   }
 
+  if (query.view === 'membership') {
+    if (query.cursor !== undefined) {
+      if (
+        typeof query.cursor !== 'string' ||
+        !/^[a-f0-9]{24}$/i.test(query.cursor)
+      )
+        throw new AppError('Invalid library cursor', 400);
+      filter._id = { $gt: query.cursor };
+    }
+    const rows = await Library.find(filter)
+      .select('mediaId mediaType isFavorite isWatchlisted isWatched userRating')
+      .sort({ _id: 1 })
+      .limit(501)
+      .lean();
+    const library = rows.slice(0, 500);
+    return res.json({
+      data: {
+        library,
+        hasMore: rows.length > 500,
+        nextCursor: rows.length > 500 ? String(library[499]._id) : null,
+      },
+    });
+  }
+  if (query.view === 'cards') {
+    if (!['favorites', 'watchlist'].includes(collection))
+      throw new AppError('Invalid collection', 400);
+    const genres =
+      typeof query.genres === 'string'
+        ? query.genres.split(',').map(parsePositiveInt)
+        : [];
+    if (genres.length > 2 || genres.some((id) => id === null))
+      throw new AppError('Invalid genres', 400);
+    if (genres.length) filter.genreIds = { $in: genres };
+    const sorts = {
+      date_desc: { addedAt: -1, _id: -1 },
+      date_asc: { addedAt: 1, _id: 1 },
+      rating_desc: { voteAverage: -1, _id: -1 },
+      rating_asc: { voteAverage: 1, _id: 1 },
+      title_asc: { title: 1, _id: 1 },
+      title_desc: { title: -1, _id: -1 },
+    };
+    const sort = Object.hasOwn(sorts, query.sort)
+      ? sorts[query.sort]
+      : sorts.date_desc;
+    const page = Math.max(
+      1,
+      Math.min(10000, Number.parseInt(query.page, 10) || 1),
+    );
+    const rows = await Library.find(filter)
+      .select(
+        'mediaId mediaType title posterPath releaseDate genreIds voteAverage addedAt isFavorite isWatchlisted',
+      )
+      .sort(sort)
+      .skip((page - 1) * 24)
+      .limit(25)
+      .lean();
+    return res.json({
+      data: {
+        library: rows.slice(0, 24),
+        hasMore: rows.length > 24 && page < 10000,
+        page,
+      },
+    });
+  }
+
   if (collection === 'watched') {
     const page = Math.max(
       1,
