@@ -76,12 +76,12 @@ const userSchema = new mongoose.Schema(
       favoritesPrivacy: {
         type: String,
         enum: ['public', 'friends', 'followers', 'only_me'],
-        default: 'public',
+        default: 'only_me',
       },
       watchlistPrivacy: {
         type: String,
         enum: ['public', 'friends', 'followers', 'only_me'],
-        default: 'public',
+        default: 'only_me',
       },
     },
     // Legacy self-reported age retained for compatibility. New accounts use dateOfBirth.

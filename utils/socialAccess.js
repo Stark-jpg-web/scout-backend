@@ -7,8 +7,9 @@ exports.relationship = async (viewer, owner) => {
       follows: false,
       blocked: false,
     };
-  const [follow, block] = await Promise.all([
+  const [follow, reverse, block] = await Promise.all([
     Follow.findOne({ follower: viewer, following: owner }).lean(),
+    Follow.exists({ follower: owner, following: viewer, status: 'accepted' }),
     Block.exists({
       $or: [
         { blocker: viewer, blocked: owner },
@@ -19,6 +20,7 @@ exports.relationship = async (viewer, owner) => {
   return {
     self: false,
     follows: follow?.status === 'accepted',
+    friends: follow?.status === 'accepted' && !!reverse,
     status: follow?.status || 'none',
     blocked: !!block,
   };
@@ -26,7 +28,9 @@ exports.relationship = async (viewer, owner) => {
 exports.canView = (audience, context) =>
   context.self ||
   (!context.blocked &&
-    (audience === 'public' || (audience === 'followers' && context.follows)));
+    (audience === 'public' ||
+      (audience === 'followers' && context.follows) ||
+      (audience === 'friends' && context.friends)));
 exports.blockedIds = async (viewer) => {
   if (!viewer) return [];
   const records = await Block.find({

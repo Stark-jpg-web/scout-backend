@@ -228,8 +228,8 @@ exports.stats = catchAsync(async (req, res) => {
       watchlist: items.filter((item) => item.isWatchlisted).length,
       rated: items.filter((item) => item.userRating != null).length,
       activityPrivacy: user?.preferences?.activityPrivacy || 'public',
-      favoritesPrivacy: user?.preferences?.favoritesPrivacy || 'public',
-      watchlistPrivacy: user?.preferences?.watchlistPrivacy || 'public',
+      favoritesPrivacy: user?.preferences?.favoritesPrivacy || 'only_me',
+      watchlistPrivacy: user?.preferences?.watchlistPrivacy || 'only_me',
       activity: buildActivity(items),
       recent,
     },
@@ -257,8 +257,8 @@ exports.publicProfile = catchAsync(async (req, res) => {
   if (user.status?.expiresAt && new Date(user.status.expiresAt) <= new Date())
     delete user.status;
   const activityPrivacy = user.preferences?.activityPrivacy || 'public';
-  const favoritesPrivacy = user.preferences?.favoritesPrivacy || 'public';
-  const watchlistPrivacy = user.preferences?.watchlistPrivacy || 'public';
+  const favoritesPrivacy = user.preferences?.favoritesPrivacy || 'only_me';
+  const watchlistPrivacy = user.preferences?.watchlistPrivacy || 'only_me';
   const publicReviews = user._id
     ? await Review.aggregate([
         {
@@ -298,29 +298,24 @@ exports.publicProfile = catchAsync(async (req, res) => {
   const canShowActivity = canView(activityPrivacy, socialContext);
   const canShowFavorites = canView(favoritesPrivacy, socialContext);
   const canShowWatchlist = canView(watchlistPrivacy, socialContext);
-  const library =
-    canShowActivity || canShowFavorites || canShowWatchlist
-      ? await Library.find({ user: user._id })
-          .sort({ updatedAt: -1 })
-          .limit(36)
-          .lean()
-      : [];
-  const activity = canShowActivity ? buildActivity(library, 12) : [];
-  const libraryFavorites = canShowFavorites
-    ? library.filter((item) => item.isFavorite).slice(0, 20)
-    : [];
-  const libraryWatchlist = canShowWatchlist
-    ? library.filter((item) => item.isWatchlisted).slice(0, 20)
-    : [];
-  const ratedMovies = canShowActivity
-    ? library
-        .filter((item) => item.userRating != null && item.mediaType === 'movie')
-        .sort(
-          (a, b) =>
-            new Date(b.ratedAt || b.updatedAt || 0) -
-            new Date(a.ratedAt || a.updatedAt || 0),
+  const library = canShowActivity
+    ? await Library.find({ user: user._id })
+        .select(
+          'mediaId mediaType title posterPath userRating isFavorite isWatchlisted ratedAt favoriteAt watchlistAt updatedAt addedAt createdAt',
         )
-        .slice(0, 20)
+        .sort({ updatedAt: -1 })
+        .limit(36)
+        .lean()
+    : [];
+  const activity = canShowActivity
+    ? buildActivity(
+        library.map((item) => ({
+          ...item,
+          isFavorite: canShowFavorites && item.isFavorite,
+          isWatchlisted: canShowWatchlist && item.isWatchlisted,
+        })),
+        12,
+      )
     : [];
   res.json({
     status: 'success',
@@ -336,30 +331,13 @@ exports.publicProfile = catchAsync(async (req, res) => {
         banner: user.banner,
         favoriteMovies: canShowFavorites ? user.favoriteMovies : [],
         favoriteShows: canShowFavorites ? user.favoriteShows : [],
-        favoriteGenres: canShowFavorites ? user.favoriteGenres : [],
+        favoriteGenres: user.favoriteGenres,
         createdAt: user.createdAt,
         accentColor: user.preferences?.accentColor,
         activityPrivacy,
         favoritesPrivacy,
         watchlistPrivacy,
         activity,
-        libraryFavorites,
-        libraryWatchlist,
-        ratedMovies: ratedMovies.map((item) => ({
-          ...item,
-          comments: (publicReviews[0]?.recent || [])
-            .filter(
-              (review) =>
-                review.mediaId === item.mediaId &&
-                review.mediaType === item.mediaType,
-            )
-            .map((review) => ({
-              content: review.content,
-              rating: review.rating,
-              createdAt: review.createdAt,
-              containsSpoilers: review.containsSpoilers,
-            })),
-        })),
         reviewCount: canShowActivity
           ? publicReviews[0]?.count[0]?.total || 0
           : 0,

@@ -295,7 +295,7 @@ exports.blocks = catchAsync(async (req, res) => {
 exports.collection = catchAsync(async (req, res) => {
   const Library = require('../models/libraryModel');
   const kind = req.params.kind;
-  if (!['favorites', 'watchlist'].includes(kind))
+  if (!['favorites', 'watchlist', 'rated'].includes(kind))
     throw new AppError('Collection unavailable', 404);
   const name = req.params.username;
   if (typeof name !== 'string' || name.length > 80)
@@ -310,8 +310,8 @@ exports.collection = catchAsync(async (req, res) => {
   if (
     !access.canView(
       owner.preferences?.[
-        kind === 'favorites' ? 'favoritesPrivacy' : 'watchlistPrivacy'
-      ] || 'public',
+        kind === 'rated' ? 'activityPrivacy' : kind + 'Privacy'
+      ] || (kind === 'rated' ? 'public' : 'only_me'),
       context,
     )
   )
@@ -320,12 +320,20 @@ exports.collection = catchAsync(async (req, res) => {
     limit = Number(req.query.limit) === 6 ? 6 : 24;
   const filter = {
     user: owner._id,
-    [kind === 'favorites' ? 'isFavorite' : 'isWatchlisted']: true,
+    ...(kind === 'rated'
+      ? { userRating: { $gte: 1 }, mediaType: 'movie' }
+      : { [kind === 'favorites' ? 'isFavorite' : 'isWatchlisted']: true }),
   };
-  if (['movie', 'tv'].includes(req.query.type))
+  if (kind !== 'rated' && ['movie', 'tv'].includes(req.query.type))
     filter.mediaType = req.query.type;
   const docs = await Library.find(filter)
-    .sort({ updatedAt: -1, _id: -1 })
+    .select(
+      'mediaId mediaType title posterPath releaseDate genreIds voteAverage' +
+        (kind === 'rated' ? ' userRating ratedAt updatedAt' : ''),
+    )
+    .sort(
+      kind === 'rated' ? { ratedAt: -1, _id: -1 } : { updatedAt: -1, _id: -1 },
+    )
     .skip((current - 1) * limit)
     .limit(limit + 1)
     .lean();
@@ -345,6 +353,9 @@ exports.collection = catchAsync(async (req, res) => {
         release_date: d.releaseDate,
         genre_ids: d.genreIds || [],
         vote_average: d.voteAverage,
+        ...(kind === 'rated'
+          ? { rating: d.userRating, ratedAt: d.ratedAt || d.updatedAt }
+          : {}),
       })),
       hasMore: docs.length > limit,
       page: current,
