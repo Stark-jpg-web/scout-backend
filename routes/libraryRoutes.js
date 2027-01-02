@@ -22,6 +22,12 @@ libraryRouter
   .post(libraryController.addWatchlist)
   .delete(libraryController.removeWatchlist);
 
+libraryRouter
+  .route('/watched/:mediaId')
+  .get(libraryController.getWatched)
+  .post(libraryController.setWatched)
+  .delete(libraryController.removeWatched);
+
 ratingRouter
   .route('/:mediaId')
   .post(libraryController.setRating)

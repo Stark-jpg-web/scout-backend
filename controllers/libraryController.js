@@ -263,6 +263,7 @@ exports.getLibrary = catchAsync(async (req, res, next) => {
   if (collection !== undefined) {
     if (collection === 'favorites') filter.isFavorite = true;
     else if (collection === 'watchlist') filter.isWatchlisted = true;
+    else if (collection === 'watched') filter.isWatched = true;
     else if (collection === 'rated') filter.userRating = { $ne: null };
     else {
       return next(
@@ -281,6 +282,20 @@ exports.getLibrary = catchAsync(async (req, res, next) => {
     if (term) filter.title = new RegExp(escapeRegex(term), 'i');
   }
 
+  if (collection === 'watched') {
+    const page = Math.max(
+      1,
+      Math.min(10000, Number.parseInt(query.page, 10) || 1),
+    );
+    const rows = await Library.find(filter)
+      .sort({ watchedAt: -1, _id: -1 })
+      .skip((page - 1) * 24)
+      .limit(25)
+      .lean();
+    return res.json({
+      data: { library: rows.slice(0, 24), hasMore: rows.length > 24, page },
+    });
+  }
   const library = await Library.find(filter)
     .sort({ addedAt: -1 })
     .limit(MAX_LIBRARY_RESULTS)
@@ -421,6 +436,48 @@ exports.syncGuestLibrary = catchAsync(async (req, res) => {
   });
 });
 
+exports.getWatched = catchAsync(async (req, res) => {
+  const item = await Library.findOne({
+    user: req.user.id,
+    ...parseMediaTarget(req),
+  })
+    .select('isWatched watchedAt')
+    .lean();
+  res.json({
+    data: { watched: !!item?.isWatched, watchedAt: item?.watchedAt || null },
+  });
+});
+exports.setWatched = catchAsync(async (req, res) => {
+  const target = { user: req.user.id, ...parseMediaTarget(req) };
+  // Insert defaults once, then transition only unwatched records. Concurrent sets preserve the first timestamp.
+  try {
+    await Library.updateOne(
+      target,
+      { $setOnInsert: { ...target, ...pickSnapshot(req.body) } },
+      { upsert: true },
+    );
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+  }
+  await Library.updateOne(
+    { ...target, isWatched: { $ne: true } },
+    {
+      $set: {
+        ...pickSnapshot(req.body),
+        isWatched: true,
+        watchedAt: new Date(),
+      },
+    },
+  );
+  res.json({ data: { item: await Library.findOne(target).lean() } });
+});
+exports.removeWatched = catchAsync(async (req, res) => {
+  await Library.updateOne(
+    { user: req.user.id, ...parseMediaTarget(req) },
+    { $set: { isWatched: false, watchedAt: null } },
+  );
+  res.status(204).send();
+});
 module.exports = {
   pickSnapshot,
   parseMediaTarget,

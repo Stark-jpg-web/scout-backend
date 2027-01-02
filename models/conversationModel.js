@@ -13,6 +13,7 @@ const schema = new mongoose.Schema(
       enum: ['pending', 'accepted', 'declined'],
       required: true,
     },
+    themes: { type: Map, of: String, default: {} },
     lastSeq: { type: Number, default: 0 },
     unread: { type: Map, of: Number, default: {} },
     readThrough: { type: Map, of: Number, default: {} },

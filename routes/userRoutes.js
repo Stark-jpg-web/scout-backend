@@ -109,6 +109,12 @@ router.get(
   profile.writeLimiter,
   profile.username,
 );
+router.get(
+  '/profile/:username/activity',
+  require('../controllers/discussionController').optionalViewer,
+  profile.activity,
+);
+router.get('/me/activity', authController.protect, profile.activity);
 router.get('/me/stats', authController.protect, profile.stats);
 router.patch(
   '/me/avatar',

@@ -43,6 +43,8 @@ const librarySchema = new mongoose.Schema(
       max: [10, 'Average vote cannot exceed 10'],
       default: null,
     },
+    isWatched: { type: Boolean, default: false },
+    watchedAt: { type: Date, default: null },
     isFavorite: {
       type: Boolean,
       default: false,
@@ -96,4 +98,5 @@ librarySchema.index({ user: 1, isFavorite: 1, addedAt: -1 });
 librarySchema.index({ user: 1, isWatchlisted: 1, addedAt: -1 });
 librarySchema.index({ user: 1, userRating: 1 });
 
+librarySchema.index({ user: 1, isWatched: 1, watchedAt: -1, _id: -1 });
 module.exports = mongoose.model('Library', librarySchema);

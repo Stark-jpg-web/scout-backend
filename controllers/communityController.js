@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const crypto = require('crypto');
 const Report = require('../models/reportModel');
 const Notification = require('../models/notificationModel');
 const Review = require('../models/reviewModel');
@@ -120,6 +121,7 @@ exports.report = catchAsync(async (req, res) => {
     {
       $setOnInsert: {
         author,
+        ...(kind === 'messages' ? { reportedBody: doc.body } : {}),
         reason,
         category: category || undefined,
         details: details || undefined,
@@ -165,7 +167,13 @@ exports.reports = catchAsync(async (req, res) => {
         .lean();
       return {
         ...report,
-        content: isUser ? '' : doc?.deletedAt ? '' : doc?.content || doc?.body,
+        content: isUser
+          ? ''
+          : report.kind === 'messages' && report.reportedBody != null
+            ? report.reportedBody
+            : doc?.deletedAt
+              ? ''
+              : doc?.content || doc?.body,
         author,
         unavailable: isUser
           ? !author || author.active === false
@@ -185,6 +193,7 @@ exports.resolve = catchAsync(async (req, res) => {
   let count = 0;
   let affectedReview;
   let affectedConversation;
+  let messageHashForRemoval;
   try {
     await session.withTransaction(async () => {
       const report = await Report.findById(req.params.id).session(session);
@@ -205,15 +214,41 @@ exports.resolve = catchAsync(async (req, res) => {
         );
       if (deleting && report.kind === 'messages') {
         const message = await Message.findById(report.target)
+          .select('+originalHash')
           .session(session)
           .lean();
+        if (message)
+          messageHashForRemoval =
+            message.originalHash ||
+            crypto.createHash('sha256').update(message.body).digest('hex');
         affectedConversation =
           message &&
           (await Conversation.findById(message.conversation)
             .session(session)
             .lean());
-        if (affectedConversation)
+        if (affectedConversation) {
           await realtime.enqueue(affectedConversation.participants, session);
+          const recipient = String(
+            affectedConversation.participants.find(
+              (id) => String(id) !== String(message.sender),
+            ),
+          );
+          const read = affectedConversation.readThrough?.[recipient] || 0;
+          if (!message.deletedAt && message.seq > read) {
+            const unread = await Message.countDocuments({
+              conversation: affectedConversation._id,
+              sender: message.sender,
+              seq: { $gt: read },
+              deletedAt: { $exists: false },
+              _id: { $ne: message._id },
+            }).session(session);
+            await Conversation.updateOne(
+              { _id: affectedConversation._id },
+              { $set: { [`unread.${recipient}`]: unread } },
+              { session, timestamps: false },
+            );
+          }
+        }
       }
       if (deleting && report.kind === 'reviews')
         affectedReview = await Review.findById(report.target)
@@ -226,6 +261,9 @@ exports.resolve = catchAsync(async (req, res) => {
             $set: {
               [report.kind === 'messages' ? 'body' : 'content']: '[removed]',
               deletedAt: new Date(),
+              ...(report.kind === 'messages' && affectedConversation
+                ? { originalHash: messageHashForRemoval }
+                : {}),
               removedByModeration: true,
               moderation: {
                 actor: req.user.id,
