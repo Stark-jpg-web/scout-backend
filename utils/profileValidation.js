@@ -55,6 +55,7 @@ function validateProfile(section, body) {
     check('favoriteGenres', (v) => ids(v, 20));
   }
   if (section === 'preferences') {
+    check('messagesFrom', (v) => ['everyone', 'mutual', 'nobody'].includes(v));
     check('followMode', (v) => ['everyone', 'approval'].includes(v));
     check('followersPrivacy', (v) =>
       ['public', 'followers', 'only_me'].includes(v),

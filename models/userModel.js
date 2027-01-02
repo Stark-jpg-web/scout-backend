@@ -48,6 +48,11 @@ const userSchema = new mongoose.Schema(
     favoriteGenres: [Number],
     socialVersion: { type: Number, default: 0, select: false },
     preferences: {
+      messagesFrom: {
+        type: String,
+        enum: ['everyone', 'mutual', 'nobody'],
+        default: 'everyone',
+      },
       followMode: {
         type: String,
         enum: ['everyone', 'approval'],

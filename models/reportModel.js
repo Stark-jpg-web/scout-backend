@@ -1,7 +1,11 @@
 const mongoose = require('mongoose');
 const schema = new mongoose.Schema(
   {
-    kind: { type: String, enum: ['reviews', 'replies', 'users'], required: true },
+    kind: {
+      type: String,
+      enum: ['reviews', 'replies', 'users', 'messages'],
+      required: true,
+    },
     target: { type: mongoose.Schema.Types.ObjectId, required: true },
     author: {
       type: mongoose.Schema.Types.ObjectId,

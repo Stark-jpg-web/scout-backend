@@ -29,6 +29,13 @@ module.exports = async () => {
     });
     await Promise.all([
       Library.deleteMany({ user: user._id }),
+      require('../models/messageModel').updateMany(
+        { sender: user._id },
+        { $set: { body: '[removed]', deletedAt: new Date() } },
+      ),
+      require('../models/realtimeOutboxModel').deleteMany({
+        recipient: user._id,
+      }),
       Access.deleteMany({ email: user.email }),
       Review.updateMany(
         { user: user._id },
