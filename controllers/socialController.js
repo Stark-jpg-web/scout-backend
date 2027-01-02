@@ -321,7 +321,10 @@ exports.collection = catchAsync(async (req, res) => {
   const filter = {
     user: owner._id,
     ...(kind === 'rated'
-      ? { userRating: { $gte: 1 }, mediaType: 'movie' }
+      ? {
+          userRating: { $gte: 1 },
+          mediaType: req.query.type === 'tv' ? 'tv' : 'movie',
+        }
       : { [kind === 'favorites' ? 'isFavorite' : 'isWatchlisted']: true }),
   };
   if (kind !== 'rated' && ['movie', 'tv'].includes(req.query.type))
@@ -337,6 +340,44 @@ exports.collection = catchAsync(async (req, res) => {
     .skip((current - 1) * limit)
     .limit(limit + 1)
     .lean();
+  const items = docs.slice(0, limit);
+  // Join only the owner's live top-level comments for this page of titles.
+  const comments =
+    kind === 'rated' && items.length
+      ? await require('../models/reviewModel').aggregate([
+          {
+            $match: {
+              user: owner._id,
+              parentCommentId: null,
+              deletedAt: { $exists: false },
+              $or: items.map((item) => ({
+                mediaId: item.mediaId,
+                mediaType: item.mediaType,
+              })),
+            },
+          },
+          {
+            $project: {
+              mediaId: 1,
+              mediaType: 1,
+              content: 1,
+              containsSpoilers: 1,
+              createdAt: 1,
+            },
+          },
+        ])
+      : [];
+  const commentsByTitle = new Map(
+    comments.map((comment) => [
+      `${comment.mediaType}:${comment.mediaId}`,
+      {
+        id: comment._id,
+        content: comment.content,
+        containsSpoilers: !!comment.containsSpoilers,
+        createdAt: comment.createdAt,
+      },
+    ]),
+  );
   res.json({
     data: {
       owner: {
@@ -345,7 +386,7 @@ exports.collection = catchAsync(async (req, res) => {
         firstName: owner.firstName,
         avatar: owner.avatar,
       },
-      items: docs.slice(0, limit).map((d) => ({
+      items: items.map((d) => ({
         id: d.mediaId,
         media_type: d.mediaType,
         title: d.title,
@@ -354,7 +395,12 @@ exports.collection = catchAsync(async (req, res) => {
         genre_ids: d.genreIds || [],
         vote_average: d.voteAverage,
         ...(kind === 'rated'
-          ? { rating: d.userRating, ratedAt: d.ratedAt || d.updatedAt }
+          ? {
+              rating: d.userRating,
+              ratedAt: d.ratedAt || d.updatedAt,
+              comment:
+                commentsByTitle.get(`${d.mediaType}:${d.mediaId}`) || null,
+            }
           : {}),
       })),
       hasMore: docs.length > limit,

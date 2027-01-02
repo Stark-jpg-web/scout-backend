@@ -22,3 +22,7 @@ Friends visibility now means two accepted follow edges (mutual follows). Pending
 New/missing favoritesPrivacy and watchlistPrivacy default to only_me. Explicit existing choices remain unchanged. Public activity filters favorite/watchlist events by their respective audience. Profile endpoints no longer embed raw library documents; personal notes and internal library ownership fields are excluded from shared responses.
 
 Deployment: backend first, then frontend. Tests intentionally not run at the user's request.
+
+### Rated shows and comments
+
+The rated collection now accepts type=movie (default) or type=tv, under the same activityPrivacy authorization. It joins the owner's live top-level comments for the current page in one bounded aggregate query, matches both media ID and media type, and returns only comment text, spoiler flag, date and ID. Personal notes and replies are excluded. Tests skipped per user instruction.
