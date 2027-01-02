@@ -18,6 +18,17 @@ router.use((req, res, next) => {
   next();
 });
 router.get(
+  '/mentions',
+  auth.protect,
+  rateLimit({
+    ...sharedStore('mention-search'),
+    windowMs: 60000,
+    limit: 60,
+    keyGenerator: (req) => req.user.id,
+  }),
+  discussion.mentionSearch,
+);
+router.get(
   '/media/:mediaType/:mediaId',
   discussion.optionalViewer,
   discussion.list,

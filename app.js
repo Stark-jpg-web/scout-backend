@@ -81,6 +81,39 @@ app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(express.json({ limit: '100kb' }));
 app.use(cookieParser());
 app.use('/api/v1', (req, res, next) => {
+  const began = process.hrtime.bigint();
+  // Sample only timing and status; never log URL parameters, user IDs or payloads.
+  if (process.env.SCOUT_PERFORMANCE_LOG === '1' && Math.random() < 0.05) {
+    const group = req.path.split('/')[1];
+    const routeGroup = [
+      'media',
+      'movies',
+      'users',
+      'library',
+      'ratings',
+      'discussions',
+      'community',
+      'social',
+      'messaging',
+      'lists',
+      'health',
+    ].includes(group)
+      ? group
+      : 'other';
+    res.once('finish', () => {
+      console.info(
+        JSON.stringify({
+          event: 'scout-request',
+          group: routeGroup,
+          route:
+            typeof req.route?.path === 'string' ? req.route.path : 'unmatched',
+          method: req.method,
+          status: res.statusCode,
+          durationMs: Number(process.hrtime.bigint() - began) / 1e6,
+        }),
+      );
+    });
+  }
   res.set('Cache-Control', 'no-store');
   if (
     !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&

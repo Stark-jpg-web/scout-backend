@@ -105,7 +105,11 @@ exports.signUp = catchAsync(async (req, res, next) => {
     email: proof.email,
     password: req.body.password,
     passwordConfirm: req.body.passwordConfirm,
-    preferences: { language: req.body.language === 'ar' ? 'ar' : 'en' },
+    preferences: {
+      language: req.body.language === 'ar' ? 'ar' : 'en',
+      favoritesPrivacy: 'public',
+      watchlistPrivacy: 'public',
+    },
   });
   // Account creation succeeds even if the optional welcome email fails.
   if (mongoose.connection.readyState === 1) {

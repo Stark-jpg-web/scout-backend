@@ -4,10 +4,18 @@ const Review = require('../models/reviewModel');
 const Reply = require('../models/replyModel');
 const Library = require('../models/libraryModel');
 const User = require('../models/userModel');
+const Block = require('../models/blockModel');
+const socialAccess = require('../utils/socialAccess');
+const { notify } = require('../utils/notifications');
 const { publicBadge } = require('../utils/badgeCatalog');
 const Audit = require('../models/adminAuditModel');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
+const {
+  handles,
+  resolveMentions,
+  alertMentions,
+} = require('../utils/mentions');
 const moderationReason = require('../utils/moderationReason');
 const {
   parseMediaTarget,
@@ -67,6 +75,8 @@ const serialize = (doc, viewerId) => {
     review: source.review,
     rating: deleted ? null : source.rating,
     content: deleted ? '' : source.content,
+    mentions: deleted ? [] : source.mentions || [],
+    replyToReplyId: deleted ? undefined : source.replyToReplyId,
     containsSpoilers: deleted ? false : source.containsSpoilers,
     createdAt: source.createdAt,
     updatedAt: source.updatedAt,
@@ -178,9 +188,7 @@ exports.list = catchAsync(async (req, res) => {
     : 0;
   const ratingCount = ratingStats[0]?.count || 0;
   const blocked = new Set(
-    (await require('../utils/socialAccess').blockedIds(req.viewerId)).map(
-      String,
-    ),
+    (await socialAccess.blockedIds(req.viewerId)).map(String),
   );
   res.json({
     status: 'success',
@@ -209,6 +217,35 @@ exports.mine = catchAsync(async (req, res) => {
     data: { comment: review ? serialize(review, req.user.id) : null },
   });
 });
+exports.mentionSearch = catchAsync(async (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.toLowerCase() : '';
+  if (!/^[a-z0-9_]{1,30}$/.test(q)) return res.json({ data: { users: [] } });
+  const blocked = await socialAccess.blockedIds(req.user.id);
+  const users = await User.find({
+    username: new RegExp(`^${q}`),
+    active: { $ne: false },
+    _id: { $nin: [...blocked, req.user.id] },
+  })
+    .select('username firstName avatar.url')
+    .sort({ username: 1 })
+    .limit(8)
+    .lean();
+  return res.json({ data: { users } });
+});
+// Keep mention notifications atomic with their content on the replica set.
+async function withMentionTransaction(content, write) {
+  if (!handles(content).length) return write();
+  const session = await mongoose.startSession();
+  let result;
+  try {
+    await session.withTransaction(async () => {
+      result = await write(session);
+    });
+    return result;
+  } finally {
+    await session.endSession();
+  }
+}
 exports.saveReview = catchAsync(async (req, res) => {
   const target = parseMediaTarget(req);
   const fields = reviewContentFields(req.body);
@@ -217,32 +254,65 @@ exports.saveReview = catchAsync(async (req, res) => {
     throw new AppError('Choose a rating from 1 to 10 for your review.', 400);
   const snapshot = pickSnapshot(req.body);
   const reviewTarget = { ...target, user: req.user.id, parentCommentId: null };
-  const doc = await Review.findOneAndUpdate(
-    { ...reviewTarget, removedByModeration: { $ne: true } },
-    {
-      $set: { ...fields, rating, mediaTitle: snapshot.title || '' },
-      $unset: { deletedAt: 1 },
-    },
-    { upsert: true, new: true, runValidators: true },
-  )
-    .populate('user', authorFields)
-    .catch(async (err) => {
-      if (
-        err.code === 11000 &&
-        (await Review.exists({ ...reviewTarget, removedByModeration: true }))
-      )
-        throw new AppError('Your review was removed by moderation.', 403);
-      throw err;
+  let doc;
+  try {
+    doc = await withMentionTransaction(fields.content, async (session) => {
+      const options = session ? { session } : {};
+      let mentions = [];
+      if (session) {
+        const previous = await Review.findOne(reviewTarget)
+          .select('mentions')
+          .session(session)
+          .lean();
+        mentions = await resolveMentions(
+          fields.content,
+          req.user.id,
+          previous?.mentions,
+          session,
+        );
+      }
+      const saved = await Review.findOneAndUpdate(
+        { ...reviewTarget, removedByModeration: { $ne: true } },
+        {
+          $set: {
+            ...fields,
+            rating,
+            mentions,
+            mediaTitle: snapshot.title || '',
+          },
+          $unset: { deletedAt: 1 },
+        },
+        { upsert: true, new: true, runValidators: true, ...options },
+      ).populate('user', authorFields);
+      await Library.findOneAndUpdate(
+        { ...target, user: req.user.id },
+        { $set: { ...snapshot, userRating: rating } },
+        { upsert: true, new: true, runValidators: true, ...options },
+      );
+      if (mentions.length)
+        await alertMentions({
+          mentions,
+          root: saved,
+          doc: saved,
+          actor: req.user.id,
+          session,
+        });
+      return saved;
     });
-  await Library.findOneAndUpdate(
-    { ...target, user: req.user.id },
-    { $set: { ...snapshot, userRating: rating } },
-    { upsert: true, new: true, runValidators: true },
-  );
-  res.status(200).json({
-    status: 'success',
-    data: { comment: serialize(doc, req.user.id) },
-  });
+  } catch (err) {
+    if (
+      err.code === 11000 &&
+      (await Review.exists({ ...reviewTarget, removedByModeration: true }))
+    )
+      throw new AppError('Your review was removed by moderation.', 403);
+    throw err;
+  }
+  res
+    .status(200)
+    .json({
+      status: 'success',
+      data: { comment: serialize(doc, req.user.id) },
+    });
 });
 exports.replies = catchAsync(async (req, res) => {
   if (
@@ -251,9 +321,7 @@ exports.replies = catchAsync(async (req, res) => {
   )
     throw new AppError('Discussion unavailable', 404);
   const blocked = new Set(
-    (await require('../utils/socialAccess').blockedIds(req.viewerId)).map(
-      String,
-    ),
+    (await socialAccess.blockedIds(req.viewerId)).map(String),
   );
   const page = pageNumber(req.query.page);
   const docs = await Reply.find({
@@ -279,6 +347,15 @@ exports.replies = catchAsync(async (req, res) => {
 });
 exports.reply = catchAsync(async (req, res) => {
   const fields = contentFields(req.body);
+  const { clientId } = req.body;
+  const { replyToReplyId } = req.body;
+  if (
+    clientId !== undefined &&
+    (typeof clientId !== 'string' || !/^[a-zA-Z0-9-]{16,80}$/.test(clientId))
+  )
+    throw new AppError('Invalid retry ID', 400);
+  if (replyToReplyId != null && !validId(replyToReplyId))
+    throw new AppError('Reply unavailable', 400);
   if (
     !validId(req.params.id) ||
     !(await Review.exists({
@@ -297,51 +374,88 @@ exports.reply = catchAsync(async (req, res) => {
         .lean();
       if (
         parent &&
-        (await require('../models/blockModel')
-          .exists({
-            $or: [
-              {
-                blocker: req.user.id,
-                blocked: parent.user?._id || parent.user,
-              },
-              {
-                blocker: parent.user?._id || parent.user,
-                blocked: req.user.id,
-              },
-            ],
-          })
-          .session(session))
+        (await Block.exists({
+          $or: [
+            {
+              blocker: req.user.id,
+              blocked: parent.user?._id || parent.user,
+            },
+            {
+              blocker: parent.user?._id || parent.user,
+              blocked: req.user.id,
+            },
+          ],
+        }).session(session))
       )
         throw new AppError('Interaction unavailable', 403);
       if (!parent || parent.deletedAt)
         throw new AppError('Discussion unavailable', 404);
+      if (clientId) {
+        doc = await Reply.findOne({
+          review: req.params.id,
+          user: req.user.id,
+          clientId,
+        }).session(session);
+        if (doc) return;
+      }
+      let target;
+      if (replyToReplyId) {
+        target = await Reply.findOne({
+          _id: replyToReplyId,
+          review: parent._id,
+          deletedAt: { $exists: false },
+          removedByModeration: { $ne: true },
+        })
+          .session(session)
+          .lean();
+        if (
+          !target ||
+          (await Block.exists({
+            $or: [
+              { blocker: req.user.id, blocked: target.user },
+              { blocker: target.user, blocked: req.user.id },
+            ],
+          }).session(session))
+        )
+          throw new AppError('Reply unavailable', 404);
+      }
+      const mentions = await resolveMentions(
+        fields.content,
+        req.user.id,
+        [],
+        session,
+      );
       [doc] = await Reply.create(
         [
           {
             ...fields,
+            mentions,
+            ...(clientId ? { clientId } : {}),
+            ...(replyToReplyId ? { replyToReplyId } : {}),
             review: req.params.id,
             user: req.user.id,
           },
         ],
         { session },
       );
-      await require('../utils/notifications').notify({
-        recipient: parent.user?._id || parent.user,
+      await alertMentions({
+        mentions,
+        root: parent,
+        doc,
         actor: req.user.id,
-        key: 'reply:' + doc._id,
-        type: 'reply',
+        reply: true,
+        target: target?.user,
         session,
-        url:
-          '/' +
-          parent.mediaType +
-          '/' +
-          parent.mediaId +
-          '?comment=' +
-          parent._id +
-          '&reply=' +
-          doc._id,
       });
     });
+  } catch (error) {
+    if (!clientId || error.code !== 11000) throw error;
+    doc = await Reply.findOne({
+      review: req.params.id,
+      user: req.user.id,
+      clientId,
+    });
+    if (!doc) throw error;
   } finally {
     await session.endSession();
   }
@@ -358,12 +472,39 @@ exports.edit = catchAsync(async (req, res) => {
   if (authorId !== req.user.id)
     throw new AppError('You can only edit your own comments.', 403);
   if (doc.deletedAt) throw new AppError('Comment unavailable', 404);
-  const result = await Model.findOneAndUpdate(
-    { _id: doc._id, user: req.user.id, deletedAt: { $exists: false } },
-    { $set: fields },
-    { new: true, runValidators: true },
-  ).populate('user', authorFields);
-  if (!result) throw new AppError('Comment unavailable', 404);
+  const result = await withMentionTransaction(
+    fields.content,
+    async (session) => {
+      const options = session ? { session } : {};
+      const mentions = await resolveMentions(
+        fields.content,
+        req.user.id,
+        doc.mentions,
+        session,
+      );
+      const saved = await Model.findOneAndUpdate(
+        { _id: doc._id, user: req.user.id, deletedAt: { $exists: false } },
+        { $set: { ...fields, mentions } },
+        { new: true, runValidators: true, ...options },
+      ).populate('user', authorFields);
+      if (!saved) throw new AppError('Comment unavailable', 404);
+      if (mentions.length) {
+        const root = doc.review
+          ? await Review.findById(doc.review).session(session).lean()
+          : saved;
+        if (root && !root.deletedAt)
+          await alertMentions({
+            mentions,
+            root,
+            doc: saved,
+            actor: req.user.id,
+            reply: !!doc.review,
+            session,
+          });
+      }
+      return saved;
+    },
+  );
   res.json({
     status: 'success',
     data: { comment: serialize(result, req.user.id) },
@@ -414,17 +555,16 @@ exports.remove = catchAsync(async (req, res, next) => {
 });
 exports.react = catchAsync(async (req, res) => {
   const kind = req.body?.reaction;
+  const active = req.body?.active;
+  if (active !== undefined && typeof active !== 'boolean')
+    throw new AppError('Invalid reaction state', 400);
   if (!kinds.includes(kind))
     throw new AppError('Choose a supported reaction.', 400);
   const { Model, doc } = await getDocument(req);
   if (doc.deletedAt) throw new AppError('Comment unavailable', 404);
   if (
-    (
-      await require('../utils/socialAccess').relationship(
-        req.user.id,
-        doc.user?._id || doc.user,
-      )
-    ).blocked
+    (await socialAccess.relationship(req.user.id, doc.user?._id || doc.user))
+      .blocked
   )
     throw new AppError('Interaction unavailable', 403);
   const userId = new mongoose.Types.ObjectId(req.user.id);
@@ -432,18 +572,20 @@ exports.react = catchAsync(async (req, res) => {
     kinds.map((name) => {
       const current = { $ifNull: [`$reactions.${name}`, []] };
       const without = { $setDifference: [current, [userId]] };
-      return [
-        `reactions.${name}`,
-        name === kind
-          ? {
-              $cond: [
-                { $in: [userId, current] },
-                without,
-                { $setUnion: [current, [userId]] },
-              ],
-            }
-          : without,
-      ];
+      let value = active === false ? current : without;
+      if (name === kind) {
+        if (active === true) value = { $setUnion: [current, [userId]] };
+        else if (active === false) value = without;
+        else
+          value = {
+            $cond: [
+              { $in: [userId, current] },
+              without,
+              { $setUnion: [current, [userId]] },
+            ],
+          };
+      }
+      return [`reactions.${name}`, value];
     }),
   );
   await Model.updateOne(
@@ -452,19 +594,15 @@ exports.react = catchAsync(async (req, res) => {
     { updatePipeline: true, timestamps: false },
   );
   const parent = doc.review ? await Review.findById(doc.review).lean() : doc;
-  await require('../utils/notifications').notify({
-    recipient: doc.user?._id || doc.user,
-    actor: req.user.id,
-    key: 'reaction:' + req.params.kind + ':' + doc._id + ':' + req.user.id,
-    type: 'reaction',
-    url:
-      '/' +
-      parent.mediaType +
-      '/' +
-      parent.mediaId +
-      '?comment=' +
-      (doc.review || doc._id) +
-      (doc.review ? '&reply=' + doc._id : ''),
-  });
+  if (active !== false)
+    await notify({
+      recipient: doc.user?._id || doc.user,
+      actor: req.user.id,
+      key: `reaction:${req.params.kind}:${doc._id}:${req.user.id}`,
+      type: 'reaction',
+      url: `/${parent.mediaType}/${parent.mediaId}?comment=${
+        doc.review || doc._id
+      }${doc.review ? `&reply=${doc._id}` : ''}`,
+    });
   res.status(200).json({ status: 'success' });
 });

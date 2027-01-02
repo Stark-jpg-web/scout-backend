@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+
 const schema = new mongoose.Schema(
   {
     recipient: {
@@ -12,6 +13,7 @@ const schema = new mongoose.Schema(
       type: String,
       enum: [
         'reply',
+        'mention',
         'reaction',
         'report',
         'moderation',
