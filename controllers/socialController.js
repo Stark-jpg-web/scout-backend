@@ -439,7 +439,6 @@ exports.search = catchAsync(async (req, res) => {
     _id: u._id,
     username: u.username || u.name,
     firstName: u.firstName || '',
-    lastName: u.lastName || '',
     avatar: u.avatar?.url ? { url: u.avatar.url } : undefined,
     badge: publicBadge(u),
   }));

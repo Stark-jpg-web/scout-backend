@@ -244,7 +244,6 @@ exports.role = catchAsync(async (req, res) => {
 });
 
 exports.updateBadge = catchAsync(async (req, res) => {
-  if (!validId(req.params.id)) throw new AppError('Account unavailable.', 404);
   const { badge, action, reason = 'Admin badge update' } = req.body || {};
   if (typeof badge !== 'string' || !byKey.has(badge) || badge === 'admin') {
     throw new AppError('Choose a valid grantable badge.', 400);
@@ -256,13 +255,12 @@ exports.updateBadge = catchAsync(async (req, res) => {
     typeof reason === 'string' && reason.trim().length >= 3
       ? reason.trim().slice(0, 500)
       : 'Admin badge update';
-  const target = await User.findById(req.params.id).select(
+  const filter = targetFilter(req);
+  const target = await User.findOne(filter).select(
     'role badges equippedBadge username name',
   );
-  if (!target) throw new AppError('Account unavailable.', 404);
-  if (target.role === 'owner' && req.user.role !== 'owner') {
+  if (!target)
     throw new AppError('You cannot modify badges for this account.', 403);
-  }
   let updated;
   if (action === 'grant') {
     const alreadyHas = target.badges?.some((item) => item.key === badge);
