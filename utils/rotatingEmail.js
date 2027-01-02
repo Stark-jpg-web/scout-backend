@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const Sequence = require('../models/emailSequenceModel');
 const Delivery = require('../models/emailDeliveryModel');
 const { sendEmail } = require('./email');
+const emailVariants = require('./emailVariants');
 
 // SMTP has no idempotency primitive. Never automatically retry ambiguous submissions.
 module.exports = async (category, recipient, factory) => {
@@ -35,7 +36,8 @@ module.exports = async (category, recipient, factory) => {
     error.code = 'EMAIL_BUSY';
     throw error;
   }
-  const variant = sequence.nextVariant % 3;
+  const variantCount = emailVariants.counts[category] || 3;
+  const variant = sequence.nextVariant % variantCount;
   const log = {
     category,
     variant,

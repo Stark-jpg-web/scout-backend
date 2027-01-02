@@ -8,6 +8,8 @@ const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
 const moderationReason = require('../utils/moderationReason');
 const { publicBadge, byKey } = require('../utils/badgeCatalog');
+const { notify } = require('../utils/notifications');
+const { sendBadgeAwardedEmail } = require('../utils/authEmails');
 
 const fields =
   'username name firstName avatar.url role badges equippedBadge createdAt +active +accountRemoval';
@@ -257,15 +259,17 @@ exports.updateBadge = catchAsync(async (req, res) => {
       : 'Admin badge update';
   const filter = targetFilter(req);
   const target = await User.findOne(filter).select(
-    'role badges equippedBadge username name',
+    'role badges equippedBadge username name firstName email preferences.language',
   );
   if (!target)
     throw new AppError('You cannot modify badges for this account.', 403);
   let updated;
+  let awarded = null;
   if (action === 'grant') {
     const alreadyHas = target.badges?.some((item) => item.key === badge);
     if (!alreadyHas) {
-      target.badges.push({ key: badge, awardedAt: new Date() });
+      awarded = { key: badge, awardedAt: new Date() };
+      target.badges.push(awarded);
     }
     if (!target.equippedBadge) target.equippedBadge = badge;
     await target.save({ validateBeforeSave: false });
@@ -288,6 +292,39 @@ exports.updateBadge = catchAsync(async (req, res) => {
     action: `badge.${action}.${badge}`,
     reason: cleanReason,
   });
+  if (awarded) {
+    const catalogBadge = {
+      ...byKey.get(badge),
+      awardedAt: awarded.awardedAt,
+      editionNumber: awarded.editionNumber,
+    };
+    const deliveries = [
+      notify({
+        recipient: target._id,
+        actor: req.user.id,
+        key: `badge:${badge}:${awarded.awardedAt.getTime()}`,
+        type: 'badge',
+        url: '/profile?tab=badges',
+        badge: {
+          key: badge,
+          awardedAt: awarded.awardedAt,
+          editionNumber: awarded.editionNumber,
+        },
+      }),
+    ];
+    if (target.email) {
+      deliveries.push(sendBadgeAwardedEmail(target, catalogBadge, req.user));
+    }
+    const results = await Promise.allSettled(deliveries);
+    results.forEach((result) => {
+      if (result.status === 'rejected') {
+        console.warn(
+          'Badge award delivery failed:',
+          result.reason?.message || result.reason,
+        );
+      }
+    });
+  }
   res.json({
     status: 'success',
     data: {

@@ -28,3 +28,21 @@ exports.sendAccountAccessEmail = (email, token, language = 'en') =>
       index,
     ),
   );
+exports.sendBadgeAwardedEmail = (user, badge, giver) => {
+  const context = {
+    email: user.email,
+    firstName: user.firstName,
+    name: user.name,
+    language: user.language,
+    preferences: { language: user.preferences?.language },
+    badge,
+    giver: {
+      username: giver?.username,
+      firstName: giver?.firstName,
+      name: giver?.name,
+    },
+  };
+  return rotate('badge', user.email, (index) =>
+    variants('badge', context, `${appOrigin()}/profile?tab=badges`, index),
+  );
+};

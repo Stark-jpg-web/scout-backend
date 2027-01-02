@@ -10,6 +10,7 @@ const Conversation = require('../models/conversationModel');
 const realtime = require('../utils/ablyRealtime');
 const Audit = require('../models/adminAuditModel');
 const { notify } = require('../utils/notifications');
+const { byKey } = require('../utils/badgeCatalog');
 const catchAsync = require('../utils/catchAsync');
 const AppError = require('../utils/appError');
 const valid = (id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id);
@@ -368,9 +369,21 @@ exports.notifications = catchAsync(async (req, res) => {
       seenAt: { $exists: false },
     }),
   ]);
+  const enriched = items.map((item) => {
+    const metadata = item.badge;
+    if (!metadata?.key || !byKey.has(metadata.key)) return item;
+    return {
+      ...item,
+      badge: {
+        ...byKey.get(metadata.key),
+        editionNumber: metadata.editionNumber,
+        awardedAt: metadata.awardedAt || item.createdAt,
+      },
+    };
+  });
   res.json({
     data: {
-      items: items.slice(0, 30),
+      items: enriched.slice(0, 30),
       hasMore: items.length > 30,
       page,
       unread,

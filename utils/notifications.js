@@ -1,9 +1,17 @@
 const Notification = require('../models/notificationModel');
-exports.notify = async ({ recipient, actor, key, type, url, session }) => {
+exports.notify = async ({
+  recipient,
+  actor,
+  key,
+  type,
+  url,
+  badge,
+  session,
+}) => {
   if (!recipient || String(recipient) === String(actor)) return;
   if (
     actor &&
-    !['report', 'moderation'].includes(type) &&
+    !['report', 'moderation', 'badge'].includes(type) &&
     (await require('../models/blockModel')
       .exists({
         $or: [
@@ -16,7 +24,14 @@ exports.notify = async ({ recipient, actor, key, type, url, session }) => {
     return;
   await Notification.updateOne(
     { recipient, key },
-    { $setOnInsert: { type, url, actor } },
+    {
+      $setOnInsert: {
+        type,
+        url,
+        actor,
+        ...(badge ? { badge } : {}),
+      },
+    },
     { upsert: true, session },
   );
 };

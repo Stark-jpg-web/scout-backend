@@ -192,3 +192,48 @@ test('notifications list populates safe actor fields without email', async (t) =
   assert.equal(populatedSelect.includes('email'), false);
   assert.equal(res.data.items[0].actor.username, 'xerinw1');
 });
+test('notifications list exposes badge award icon, name and giver to the recipient', async (t) => {
+  const mockQuery = {
+    sort() {
+      return this;
+    },
+    skip() {
+      return this;
+    },
+    limit() {
+      return this;
+    },
+    populate() {
+      return this;
+    },
+    lean: async () => [
+      {
+        _id: id,
+        type: 'badge',
+        url: '/profile?tab=badges',
+        actor: {
+          _id: reporter,
+          firstName: 'Ana',
+          username: 'ana_admin',
+          avatar: { url: 'https://example.com/ana.webp' },
+        },
+        badge: {
+          key: 'critic',
+          awardedAt: new Date('2027-01-02T00:00:00.000Z'),
+        },
+      },
+    ],
+  };
+  t.mock.method(Notification, 'find', () => mockQuery);
+  t.mock.method(Notification, 'countDocuments', async () => 1);
+  const res = await invoke(controller.notifications, {
+    query: { page: '1' },
+    user: { id: author },
+  });
+  const item = res.data.items[0];
+  assert.equal(item.actor.username, 'ana_admin');
+  assert.equal(item.badge.key, 'critic');
+  assert.equal(item.badge.name.en, 'Critic');
+  assert.equal(item.badge.icon, '✍️');
+  assert.equal(item.badge.awardedAt.toISOString(), '2027-01-02T00:00:00.000Z');
+});
