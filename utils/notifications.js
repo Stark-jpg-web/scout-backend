@@ -1,4 +1,6 @@
+const Block = require('../models/blockModel');
 const Notification = require('../models/notificationModel');
+
 exports.notify = async ({
   recipient,
   actor,
@@ -12,14 +14,12 @@ exports.notify = async ({
   if (
     actor &&
     !['report', 'moderation', 'badge'].includes(type) &&
-    (await require('../models/blockModel')
-      .exists({
-        $or: [
-          { blocker: actor, blocked: recipient },
-          { blocker: recipient, blocked: actor },
-        ],
-      })
-      .session(session || null))
+    (await Block.exists({
+      $or: [
+        { blocker: actor, blocked: recipient },
+        { blocker: recipient, blocked: actor },
+      ],
+    }).session(session || null))
   )
     return;
   await Notification.updateOne(

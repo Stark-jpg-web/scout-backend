@@ -1,9 +1,10 @@
 const router = require('express').Router();
+const { rateLimit } = require('express-rate-limit');
 const auth = require('../controllers/authController');
 const social = require('../controllers/socialController');
 const { optionalViewer } = require('../controllers/discussionController');
-const { rateLimit } = require('express-rate-limit');
 const { sharedStore } = require('../middlewares/mongoRateLimitStore');
+
 router.use((req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();

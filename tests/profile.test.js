@@ -139,7 +139,7 @@ test('serialization calculates age, hides secrets and expires status without del
   assert.equal(data.avatar.storageKey, undefined);
 });
 
-test('profile API enforces ownership, saves sections, reads real statistics and validates avatar bytes', async () => {
+test('profile API enforces ownership, saves sections, reads real statistics and validates avatar bytes', async (t) => {
   const originals = {
     find: User.findById,
     update: User.findByIdAndUpdate,
@@ -174,11 +174,13 @@ test('profile API enforces ownership, saves sections, reads real statistics and 
     });
     return user;
   };
-  Library.find = (filter) => {
-    assert.deepEqual(filter, { user: userId });
-    return {
-      sort: () => ({
-        lean: async () => [
+  t.mock.method(Library, 'aggregate', async (pipeline) => {
+    assert.equal(String(pipeline[0].$match.user), userId);
+    assert.equal(pipeline[1].$facet.rated[3].$limit, 20);
+    return [
+      {
+        counts: [{ favorites: 1, watchlist: 0, rated: 1 }],
+        recent: [
           {
             mediaId: 42,
             mediaType: 'tv',
@@ -188,9 +190,9 @@ test('profile API enforces ownership, saves sections, reads real statistics and 
             userRating: 8,
           },
         ],
-      }),
-    };
-  };
+      },
+    ];
+  });
   const server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => {
     server.once('listening', resolve);

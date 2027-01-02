@@ -92,6 +92,7 @@ const librarySchema = new mongoose.Schema(
 // One document per (user, media): favorites, watchlist, and ratings share it.
 // mediaType is part of the key because TMDB movie 550 and TV 550 are distinct.
 librarySchema.index({ user: 1, mediaId: 1, mediaType: 1 }, { unique: true });
+librarySchema.index({ user: 1, _id: 1 });
 librarySchema.index({ user: 1, addedAt: -1 });
 librarySchema.index({ user: 1, updatedAt: -1 });
 librarySchema.index({ user: 1, isFavorite: 1, addedAt: -1 });

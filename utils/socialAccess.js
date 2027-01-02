@@ -1,5 +1,6 @@
 const Follow = require('../models/followModel');
 const Block = require('../models/blockModel');
+
 exports.relationship = async (viewer, owner) => {
   if (!viewer || String(viewer) === String(owner))
     return {

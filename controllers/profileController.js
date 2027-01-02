@@ -1,6 +1,8 @@
 const express = require('express');
+const mongoose = require('mongoose');
 const { rateLimit } = require('express-rate-limit');
 const sharp = require('sharp');
+const social = require('../utils/socialAccess');
 const avatarStorage = require('../utils/avatarStorage');
 const User = require('../models/userModel');
 const Library = require('../models/libraryModel');
@@ -233,27 +235,103 @@ function buildActivity(items, limit = 20) {
 }
 
 exports.stats = catchAsync(async (req, res) => {
-  const [items, user] = await Promise.all([
-    Library.find({ user: req.user.id }).sort({ updatedAt: -1 }).lean(),
+  const eventFacet = (filter, timestamp) => [
+    { $match: filter },
+    {
+      $addFields: {
+        eventAt: {
+          $ifNull: [
+            `$${timestamp}`,
+            {
+              $ifNull: ['$addedAt', { $ifNull: ['$createdAt', '$updatedAt'] }],
+            },
+          ],
+        },
+      },
+    },
+    { $sort: { eventAt: -1, mediaType: 1, mediaId: 1 } },
+    { $limit: 20 },
+    {
+      $project: {
+        mediaId: 1,
+        mediaType: 1,
+        title: 1,
+        posterPath: 1,
+        userRating: 1,
+        eventAt: 1,
+      },
+    },
+  ];
+  const [rows, user] = await Promise.all([
+    Library.aggregate([
+      { $match: { user: new mongoose.Types.ObjectId(req.user.id) } },
+      {
+        $facet: {
+          counts: [
+            {
+              $group: {
+                _id: null,
+                favorites: { $sum: { $cond: ['$isFavorite', 1, 0] } },
+                watchlist: { $sum: { $cond: ['$isWatchlisted', 1, 0] } },
+                rated: {
+                  $sum: {
+                    $cond: [
+                      { $ne: [{ $ifNull: ['$userRating', null] }, null] },
+                      1,
+                      0,
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+          rated: eventFacet({ userRating: { $ne: null } }, 'ratedAt'),
+          favorited: eventFacet({ isFavorite: true }, 'favoriteAt'),
+          watchlisted: eventFacet({ isWatchlisted: true }, 'watchlistAt'),
+          watched: eventFacet({ isWatched: true }, 'watchedAt'),
+          recent: [
+            { $match: { userRating: { $ne: null } } },
+            { $sort: { updatedAt: -1, _id: -1 } },
+            { $limit: 8 },
+          ],
+        },
+      },
+    ]),
     User.findById(req.user.id).select(
       'preferences.activityPrivacy preferences.favoritesPrivacy preferences.watchlistPrivacy',
     ),
   ]);
-  const recent = items
-    .filter((item) => item.userRating != null)
-    .sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0))
-    .slice(0, 8);
+  const result = rows[0] || {};
+  const counts = result.counts?.[0] || {};
+  const activity = ['rated', 'favorited', 'watchlisted', 'watched']
+    .flatMap((action) =>
+      (result[action] || []).map(({ eventAt, userRating, ...item }) => ({
+        ...item,
+        action,
+        at: eventAt,
+        ...(action === 'rated' ? { rating: userRating } : {}),
+      })),
+    )
+    .filter((event) => event.at)
+    .sort(
+      (a, b) =>
+        new Date(b.at) - new Date(a.at) ||
+        a.mediaType.localeCompare(b.mediaType) ||
+        a.mediaId - b.mediaId ||
+        a.action.localeCompare(b.action),
+    )
+    .slice(0, 20);
   res.json({
     status: 'success',
     data: {
-      favorites: items.filter((item) => item.isFavorite).length,
-      watchlist: items.filter((item) => item.isWatchlisted).length,
-      rated: items.filter((item) => item.userRating != null).length,
+      favorites: counts.favorites || 0,
+      watchlist: counts.watchlist || 0,
+      rated: counts.rated || 0,
       activityPrivacy: user?.preferences?.activityPrivacy || 'public',
       favoritesPrivacy: user?.preferences?.favoritesPrivacy || 'only_me',
       watchlistPrivacy: user?.preferences?.watchlistPrivacy || 'only_me',
-      activity: buildActivity(items),
-      recent,
+      activity,
+      recent: result.recent || [],
     },
   });
 });
@@ -312,23 +390,21 @@ exports.publicProfile = catchAsync(async (req, res) => {
         },
       ])
     : [];
-  const socialContext = await require('../utils/socialAccess').relationship(
-    req.viewerId,
-    user._id,
-  );
-  const canView = require('../utils/socialAccess').canView;
+  const socialContext = await social.relationship(req.viewerId, user._id);
+  const { canView } = social;
   const canShowActivity = canView(activityPrivacy, socialContext);
   const canShowFavorites = canView(favoritesPrivacy, socialContext);
   const canShowWatchlist = canView(watchlistPrivacy, socialContext);
-  const library = canShowActivity
-    ? await Library.find({ user: user._id })
-        .select(
-          'mediaId mediaType title posterPath userRating isFavorite isWatchlisted ratedAt favoriteAt watchlistAt updatedAt addedAt createdAt',
-        )
-        .sort({ addedAt: -1 })
-        .limit(36)
-        .lean()
-    : [];
+  const library =
+    canShowActivity && req.query.includeActivity !== 'false'
+      ? await Library.find({ user: user._id })
+          .select(
+            'mediaId mediaType title posterPath userRating isFavorite isWatchlisted ratedAt favoriteAt watchlistAt updatedAt addedAt createdAt',
+          )
+          .sort({ addedAt: -1 })
+          .limit(36)
+          .lean()
+      : [];
   const activity = canShowActivity
     ? buildActivity(
         library.map((item) => ({
@@ -388,7 +464,6 @@ exports.activity = catchAsync(async (req, res) => {
     .select('preferences')
     .lean();
   if (!user) throw new AppError('Account unavailable', 404);
-  const social = require('../utils/socialAccess');
   const context = await social.relationship(viewer, user._id);
   if (!social.canView(user.preferences?.activityPrivacy || 'public', context))
     throw new AppError('Activity unavailable', 404);

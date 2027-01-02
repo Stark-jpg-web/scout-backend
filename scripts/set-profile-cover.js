@@ -1,7 +1,8 @@
 // Run from a trusted deployment environment with the existing DATABASE configuration.
-const { connect } = require('../utils/database');
 const mongoose = require('mongoose');
+const { connect } = require('../utils/database');
 const User = require('../models/userModel');
+
 async function main() {
   const email = process.argv[2];
   if (!email)

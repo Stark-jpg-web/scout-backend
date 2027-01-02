@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
+const Report = require('../models/reportModel');
 const Audit = require('../models/adminAuditModel');
 const app = require('../app');
 const User = require('../models/userModel');
@@ -10,7 +11,7 @@ const Reply = require('../models/replyModel');
 const { serialize } = require('../controllers/discussionController');
 
 test('moderation routes enforce permissions and keep reasons out of public comments', async (t) => {
-  t.mock.method(require('../models/reportModel'), 'findOne', async () => null);
+  t.mock.method(Report, 'findOne', async () => null);
   const adminId = '64a000000000000000000001';
   const memberId = '64a000000000000000000002';
   const targetId = '64a000000000000000000003';

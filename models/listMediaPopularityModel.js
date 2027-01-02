@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+
 const schema = new mongoose.Schema({
   mediaId: { type: Number, required: true },
   mediaType: { type: String, enum: ['movie', 'tv'], required: true },

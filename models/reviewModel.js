@@ -38,6 +38,13 @@ const reviewSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    mentions: [
+      {
+        _id: false,
+        username: String,
+        user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      },
+    ],
     containsSpoilers: {
       type: Boolean,
       default: false,

@@ -39,6 +39,7 @@ router.get(
   require('../controllers/discussionController').optionalViewer,
   profile.publicProfile,
 );
+
 router.get('/badges/early-bird', badges.availability);
 router.get('/me/badges', authController.protect, badges.mine);
 router.patch(
@@ -114,6 +115,7 @@ router.get(
   require('../controllers/discussionController').optionalViewer,
   profile.activity,
 );
+
 router.get('/me/activity', authController.protect, profile.activity);
 router.get('/me/stats', authController.protect, profile.stats);
 router.patch(

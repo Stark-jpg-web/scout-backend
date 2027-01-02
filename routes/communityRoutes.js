@@ -3,6 +3,7 @@ const { rateLimit } = require('express-rate-limit');
 const auth = require('../controllers/authController');
 const c = require('../controllers/communityController');
 const { sharedStore } = require('../middlewares/mongoRateLimitStore');
+
 router.use((req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
